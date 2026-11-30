@@ -23,7 +23,7 @@ companion app.
   without losing state.
 - **Platforms**: Linux and Windows natively; macOS through IOHIDManager.
 
-Hardware status, platform by platform, is in the [compatibility matrix](docs/compatibility.md).
+Hardware status, platform by platform, is in the [compatibility matrix](https://github.com/iamkaf/ds5-native/blob/main/docs/compatibility.md).
 What is verified on hardware is marked as such; the rest is labelled untested or experimental.
 
 ## Install
@@ -103,8 +103,8 @@ voice.set_gain(0.7); // live changes are lock-free
 - The mixer runs on the controller's output thread with fixed buffers; game threads never
   block it.
 
-The [haptics guide](docs/haptics.md) covers authoring, frequencies that work well, and the
-effect library. The [recipes](docs/recipes.md) show complete patterns for weapons, bows,
+The [haptics guide](https://github.com/iamkaf/ds5-native/blob/main/docs/haptics.md) covers authoring, frequencies that work well, and the
+effect library. The [recipes](https://github.com/iamkaf/ds5-native/blob/main/docs/recipes.md) show complete patterns for weapons, bows,
 vehicles, weather, directional hits, low health, menus and player settings.
 
 ## Platform setup
@@ -120,7 +120,7 @@ sudo udevadm control --reload && sudo udevadm trigger
 
 USB HD haptics and the speaker use the controller's ALSA sound card directly. If a sound
 server is playing through that card at the time, haptics fall back to rumble emulation
-until it is free. See [limitations](docs/limitations.md).
+until it is free. See [limitations](https://github.com/iamkaf/ds5-native/blob/main/docs/limitations.md).
 
 **Windows.** No setup. Steam can stay open. USB haptics use the "Speakers (DualSense Wireless
 Controller)" endpoint, which must be set to 4 channels (the default).
@@ -148,11 +148,11 @@ to each [GitHub release](https://github.com/iamkaf/ds5-native/releases).
 
 | Example | Shows |
 | -- | -- |
-| [`hello`](crates/ds5-native/examples/hello.rs) | Open, read info, lights, a trigger effect, a few haptic effects |
-| [`game_loop`](crates/ds5-native/examples/game_loop.rs) | `Hub` hotplug, input edges, footsteps from movement, trigger-synced gunfire |
-| [`authoring`](crates/ds5-native/examples/authoring.rs) | Composing effects, WAV clips, live parameters, spatial panning |
-| [`motion`](crates/ds5-native/examples/motion.rs) | Gyro aiming from every motion sample |
-| [`bake`](crates/ds5-native/examples/bake.rs) | Rendering the effect library to WAV files, no controller needed |
+| [`hello`](https://github.com/iamkaf/ds5-native/blob/main/crates/ds5-native/examples/hello.rs) | Open, read info, lights, a trigger effect, a few haptic effects |
+| [`game_loop`](https://github.com/iamkaf/ds5-native/blob/main/crates/ds5-native/examples/game_loop.rs) | `Hub` hotplug, input edges, footsteps from movement, trigger-synced gunfire |
+| [`authoring`](https://github.com/iamkaf/ds5-native/blob/main/crates/ds5-native/examples/authoring.rs) | Composing effects, WAV clips, live parameters, spatial panning |
+| [`motion`](https://github.com/iamkaf/ds5-native/blob/main/crates/ds5-native/examples/motion.rs) | Gyro aiming from every motion sample |
+| [`bake`](https://github.com/iamkaf/ds5-native/blob/main/crates/ds5-native/examples/bake.rs) | Rendering the effect library to WAV files, no controller needed |
 
 ```sh
 cargo run --release -p ds5-native --example game_loop
@@ -161,11 +161,11 @@ cargo run --release -p ds5-native --example game_loop
 ## Documentation
 
 - [API reference](https://docs.rs/ds5-native)
-- [Compatibility matrix](docs/compatibility.md)
-- [Haptics guide](docs/haptics.md)
-- [Recipes](docs/recipes.md)
-- [Protocol notes](docs/protocol.md)
-- [Known limitations](docs/limitations.md)
+- [Compatibility matrix](https://github.com/iamkaf/ds5-native/blob/main/docs/compatibility.md)
+- [Haptics guide](https://github.com/iamkaf/ds5-native/blob/main/docs/haptics.md)
+- [Recipes](https://github.com/iamkaf/ds5-native/blob/main/docs/recipes.md)
+- [Protocol notes](https://github.com/iamkaf/ds5-native/blob/main/docs/protocol.md)
+- [Known limitations](https://github.com/iamkaf/ds5-native/blob/main/docs/limitations.md)
 
 ## Credits
 
@@ -187,13 +187,13 @@ The wire formats here were reimplemented from public research. No code was copie
 
 Bug reports with `ds5-diag info` and `ds5-diag selftest` output are the most useful thing you
 can send, especially from hardware and platforms not yet in the compatibility matrix. See
-[CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as described in
-[SECURITY.md](SECURITY.md).
+[CONTRIBUTING.md](https://github.com/iamkaf/ds5-native/blob/main/CONTRIBUTING.md). Report vulnerabilities privately as described in
+[SECURITY.md](https://github.com/iamkaf/ds5-native/blob/main/SECURITY.md).
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT) at your option. Unless you explicitly state otherwise, any
+Licensed under either of [Apache License, Version 2.0](https://github.com/iamkaf/ds5-native/blob/main/LICENSE-APACHE) or
+[MIT license](https://github.com/iamkaf/ds5-native/blob/main/LICENSE-MIT) at your option. Unless you explicitly state otherwise, any
 contribution intentionally submitted for inclusion in this work shall be dual licensed as
 above, without any additional terms or conditions.
 
