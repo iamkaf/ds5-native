@@ -333,6 +333,8 @@ impl Drop for UsbAudio {
 }
 
 /// Mixes one block for the 4-channel USB stream: speaker in channels 1-2, haptics in 3-4.
+// Unused where no USB audio backend exists (macOS).
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub(crate) struct UsbRenderer {
     haptics: MixerLease,
     speaker: MixerLease,
@@ -340,6 +342,7 @@ pub(crate) struct UsbRenderer {
     sbuf: Vec<Frame>,
 }
 
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 impl UsbRenderer {
     /// Renders `frames` frames at `rate`, handing each 4-channel frame to `write`.
     pub(crate) fn render(
