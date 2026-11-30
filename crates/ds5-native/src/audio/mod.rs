@@ -2,7 +2,7 @@
 //!
 //! Over USB the controller is also a sound card with four 48 kHz playback channels (1-2 feed
 //! the speaker and headphone jack, 3-4 drive the grip actuators) and a two-channel microphone.
-//! [`UsbAudio`] runs that device: it renders HD haptics and speaker audio into one stream and
+//! A wired [`Controller`](crate::Controller) runs that device: it renders HD haptics and speaker audio into one stream and
 //! captures the microphone.
 //!
 //! Over Bluetooth, speaker audio is Opus-encoded into the same reports as haptics, and the

@@ -1,0 +1,185 @@
+# Haptics guide
+
+The DualSense has a voice-coil actuator in each grip. They are driven by a waveform, like small
+speakers you feel instead of hear. Conventional rumble motors only offer a speed. HD haptics
+give you the whole signal: frequency, envelope and texture, independently per side.
+
+## How playback works
+
+```text
+game threads                      output thread (per controller)
+────────────                      ──────────────────────────────
+haptics.play(source) ──queue──▶   Mixer: sums voices, applies gain/pan,
+voice.set_gain / set_pan /        master gain, soft limiter
+  set_param      ──atomics──▶        │
+                                     ├─ Bluetooth: 32 frames @ 3 kHz, 8-bit, every 10⅔ ms
+                                     └─ USB: 48 kHz float into channels 3-4 of the audio device
+```
+
+- A **source** (`haptics::Source`) renders stereo frames `[left, right]` in `-1.0..=1.0` at
+  whatever rate the transport asks for. Write effects in seconds and hertz, never in samples,
+  and they play the same over both transports.
+- A **voice** is a playing source. `Haptics::play` returns a `Voice` you can steer while it
+  plays: `set_gain`, `set_pan`, `set_param(i, value)`, `stop`, `stop_with_fade`. These only
+  write atomics.
+- The **mixer** runs on the controller's output thread with preallocated buffers. Up to 64
+  voices play at once; starting another stops the oldest.
+- `Haptics::set_master_gain` is the place for a player-facing intensity setting.
+
+## What feels good
+
+The actuators resonate around 60 Hz and respond usefully from about 30 Hz to 300 Hz.
+Measured with the controller's own accelerometer (firmware 06.30, resting on a table):
+
+| Signal | Bluetooth | USB |
+| -- | -- | -- |
+| Rest | 2-4 mg | 2 mg |
+| 60 Hz sine, gain 0.8 | 1100-1200 mg | about 1200 mg |
+| 150 Hz sine, full scale | about 350 mg | about 300 mg |
+| Classic rumble, full | about 450 mg | about 500 mg |
+
+Rules of thumb:
+
+- **Weight** lives at 30-80 Hz. A decaying sine (`synth::ping`) at 45-70 Hz is a thump.
+- **Contact** is a transient: a few milliseconds of filtered noise or a fast-decaying ping at
+  150-300 Hz. Heels, clicks, impacts.
+- **Texture** is 150-300 Hz with fine variation: grains (`effects::grains`), filtered noise,
+  tremolo.
+- **Direction** is pan. The left and right grips are far enough apart that a fully panned
+  effect is clearly one-sided.
+- **Contrast beats level.** A quiet bed with sharp transients reads better than everything
+  at full scale. The mixer's soft limiter keeps sums safe, but it flattens dynamics.
+- Over Bluetooth samples are 8-bit at 3 kHz: content above 1.5 kHz is lost and very quiet
+  detail is quantized. Neither matters much for the actuators' range.
+
+## Building blocks
+
+```rust
+use ds5_native::haptics::{Envelope, SourceExt, synth};
+
+// Tones and noise (play forever until shaped)
+synth::sine(60.0);
+synth::square(40.0);
+synth::noise();          // white
+synth::brown_noise();    // low rumble
+synth::sweep(30.0, 300.0, 0.5); // finishes by itself
+synth::ping(55.0, 0.2);         // struck resonance, finishes by itself
+
+// Shaping
+synth::sine(60.0)
+    .envelope(Envelope::percussive(0.005, 0.25)) // attack, decay
+    .gain(0.8)
+    .pan(-0.5)
+    .lowpass(200.0);
+
+// Time
+synth::ping(80.0, 0.1)
+    .then(synth::ping(60.0, 0.15).delay(0.05)) // sequence with a gap
+    .repeat(3, 0.2);                            // three times, 200 ms apart
+
+// Layers
+synth::sine(40.0).duration(1.0).mix(synth::noise().lowpass(300.0).gain(0.2).duration(1.0));
+```
+
+Every combinator is a zero-allocation wrapper, apart from `boxed()` and `Layer`.
+
+### Recorded clips
+
+`Clip::from_wav` loads 8/16/24/32-bit PCM or 32-bit float WAV files at any sample rate:
+
+- mono files play on both grips;
+- stereo files map left and right;
+- 4-channel files use channels 3 and 4, the actuator channels of the controller's USB audio
+  device. That means a file authored for a wired DualSense plays unchanged over Bluetooth.
+
+Clips share their samples, so load once and play as often as needed:
+
+```rust,no_run
+use ds5_native::haptics::Clip;
+# let haptics = ds5_native::Controller::open_first().unwrap().haptics().clone();
+let clip = Clip::from_wav(&std::fs::read("door.wav").unwrap()).unwrap();
+haptics.play(clip.play());
+haptics.play(clip.play().speed(1.2)); // faster and higher
+```
+
+### Live parameters
+
+Continuous effects read the four voice parameters from their `RenderContext`. Your own
+sources can do the same:
+
+```rust
+use ds5_native::haptics::{from_fn, synth, SourceExt};
+
+// Parameter 0 scales a layer in real time.
+let bed = synth::brown_noise().lowpass(80.0).param_gain(0);
+
+// A fully custom source: parameter 1 is the frequency.
+let mut phase = 0.0f32;
+let tone = from_fn(move |_t, ctx| {
+    phase = (phase + ctx.params[1].max(1.0) / ctx.rate).fract();
+    let v = (phase * std::f32::consts::TAU).sin();
+    Some([v, v])
+});
+# let _ = (bed, tone);
+```
+
+### Spatialization
+
+```rust,no_run
+use ds5_native::haptics::{effects, spatial::Spatial};
+# let haptics = ds5_native::Controller::open_first().unwrap().haptics().clone();
+let v = haptics.play(effects::explosion(1.0));
+// listener position, listener's right vector, source position, full-strength radius, cutoff
+Spatial::from_positions([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [12.0, 0.0, 4.0], 5.0, 80.0).apply(&v);
+```
+
+Update the voice every frame for moving sources; gain and pan changes are smoothed.
+
+## Effect library
+
+All in `haptics::effects`.
+
+| Effect | Kind | Live parameters |
+| -- | -- | -- |
+| `footstep(surface, foot, weight)` | one-shot; concrete, wood, metal, grass, gravel, sand, snow, water, mud | |
+| `impact(strength)`, `hit(strength)` | one-shot | |
+| `explosion(strength)` | one-shot, about 2 s | |
+| `gunshot(gun)` | one-shot; pistol, rifle, shotgun, SMG, sniper | |
+| `automatic_fire(gun, rpm)` | continuous | 0: rounds per minute |
+| `reload()`, `dry_fire()` | one-shot | |
+| `rain(intensity)` | continuous | 0: intensity scale (starts at 1) |
+| `wind(strength)` | continuous | 0: strength scale (starts at 1) |
+| `thunder()` | one-shot, about 3 s | |
+| `earthquake()` | continuous | 0: strength scale (starts at 1) |
+| `engine(rpm)` | continuous | 0: rpm, 1: load `0..=1` |
+| `road(speed, spacing)` | continuous | 0: speed in m/s |
+| `heartbeat(bpm)` | continuous | 0: beats per minute |
+| `grains(spec)` | building block for any granular texture | |
+| `ui_tick()`, `ui_confirm()`, `ui_error()` | one-shot | |
+
+`effects::triggers` has adaptive trigger presets that pair with them (pistol, rifle,
+automatic, bow, brake, accelerator, jammed, wheel slip).
+
+To listen to the library, or to plot or edit it, render it to WAV files without a controller:
+
+```sh
+cargo run -p ds5-native --example bake -- haptics-wav
+```
+
+## Synchronizing with gameplay
+
+- Start the voice in the same frame as the visual event. Measured onset is about 30 ms over
+  Bluetooth and about 90 ms over USB on Windows, the time until the actuators move. On
+  Windows USB, start strong events a frame or two early where the game knows them in advance.
+- For trigger-driven events such as a gun's break point, read `InputState::r2` every frame
+  and fire the haptic as the value crosses the effect's break zone. `game_loop` shows this.
+- Continuous effects tied to simulation (engines, rain) should be started once and steered
+  through parameters, not restarted.
+
+## Rumble and HD haptics
+
+`Controller::set_rumble` drives the firmware's rumble emulation. While rumble is non-zero the
+controller mutes HD haptics. Setting it back to zero restores them immediately (measured).
+Where no waveform path exists, for example over USB without access to the audio device, the
+library reduces the haptics mix to its envelope and plays it as rumble, so effects stay
+perceptible. `Controller::haptics_path` reports which path is active.
