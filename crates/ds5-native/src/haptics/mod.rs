@@ -158,10 +158,14 @@ impl Rng {
     pub fn from_entropy() -> Rng {
         use std::sync::atomic::{AtomicU32, Ordering};
         static COUNTER: AtomicU32 = AtomicU32::new(0x1234_5678);
+        // There is no clock on wasm32-unknown-unknown; the counter alone still varies.
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         let t = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
             .unwrap_or(0);
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        let t = 0;
         Rng::new(t ^ COUNTER.fetch_add(0x6D2B_79F5, Ordering::Relaxed))
     }
 

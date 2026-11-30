@@ -226,6 +226,18 @@ struct InputStore {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InputCursor(u64);
 
+impl InputCursor {
+    /// The position as a number, for storing a cursor across a language boundary.
+    pub const fn to_raw(self) -> u64 {
+        self.0
+    }
+
+    /// A cursor from [`to_raw`](Self::to_raw).
+    pub const fn from_raw(raw: u64) -> InputCursor {
+        InputCursor(raw)
+    }
+}
+
 /// State shared by the handle and the connection's threads. It never owns the threads, so
 /// dropping the last handle always stops them.
 struct Shared {

@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/ds5-native", "crates/ds5-diag"]
+members = ["crates/ds5-native", "crates/ds5-native-ffi", "crates/ds5-diag"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -19,3 +19,11 @@ undocumented_unsafe_blocks = "warn"
 
 [profile.release]
 debug = 1
+
+# Small, stripped builds for the WebAssembly package and the prebuilt C libraries.
+[profile.dist]
+inherits = "release"
+debug = false
+strip = true
+lto = true
+codegen-units = 1

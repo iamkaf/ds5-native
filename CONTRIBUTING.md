@@ -27,7 +27,8 @@ person owns every controller, firmware and platform.
 
 ## Setup
 
-You need Rust 1.85 or later (CI uses 1.100.0). There are no native build dependencies.
+You need Rust 1.85 or later (CI uses 1.100.0). There are no native build dependencies for the
+library. The bindings need a C compiler, the .NET 8 SDK and Node 24 respectively.
 
 ```sh
 git clone https://github.com/iamkaf/ds5-native
@@ -48,6 +49,28 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo doc -p ds5-native --no-deps --locked   # with RUSTDOCFLAGS="-D warnings"
 ```
+
+The bindings have their own checks, also run in CI:
+
+```sh
+# C (Linux and macOS)
+cargo build -p ds5-native-ffi
+cc -std=c99 -Wall -Wextra -Werror -pedantic bindings/c/example.c \
+  -Icrates/ds5-native-ffi/include -Ltarget/debug -lds5native -o target/debug/c-example
+LD_LIBRARY_PATH=target/debug ./target/debug/c-example --offline
+
+# C# (.NET 8 SDK)
+dotnet run --project bindings/csharp/Example -c Release -- --offline
+
+# Web (Node 24, the wasm32-unknown-unknown Rust target)
+cd web && npm ci && npm run build:wasm && npm run fmt:check && npm run lint && npm run typecheck && npm test
+```
+
+The C header `crates/ds5-native-ffi/include/ds5_native.h` is written by hand: change it together
+with `crates/ds5-native-ffi/src`, and keep the C#, JavaScript and layout tests in step.
+
+The docs site is built with mdBook from `docs/` (`mdbook build site`) and deployed by the
+`pages` workflow.
 
 The unit tests need no controller. Hardware checks are manual:
 

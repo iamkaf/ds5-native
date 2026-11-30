@@ -107,6 +107,12 @@ impl Speaker {
         self.front.stop_all();
     }
 
+    /// The mixer front end behind the speaker, for code that handles haptics and speaker
+    /// audio the same way (voices, master gain).
+    pub fn mixer(&self) -> &Haptics {
+        &self.front
+    }
+
     /// Master volume (linear).
     pub fn set_volume(&self, gain: f32) {
         self.front.set_master_gain(gain);

@@ -22,6 +22,11 @@ companion app.
 - **Connections**: discovery, hotplug, reconnection and switching between USB and Bluetooth
   without losing state.
 - **Platforms**: Linux and Windows natively; macOS through IOHIDManager.
+- **Languages**: Rust, C and C++, C# (.NET 8+), and JavaScript in the browser through
+  WebAssembly and WebHID.
+
+**[Documentation](https://iamkaf.github.io/ds5-native/)** · **[Web demo](https://iamkaf.github.io/ds5-native/demo/)**
+(Chrome or Edge, with a DualSense connected)
 
 Hardware status, platform by platform, is in the [compatibility matrix](https://github.com/iamkaf/ds5-native/blob/main/docs/compatibility.md).
 What is verified on hardware is marked as such; the rest is labelled untested or experimental.
@@ -107,6 +112,16 @@ The [haptics guide](https://github.com/iamkaf/ds5-native/blob/main/docs/haptics.
 effect library. The [recipes](https://github.com/iamkaf/ds5-native/blob/main/docs/recipes.md) show complete patterns for weapons, bows,
 vehicles, weather, directional hits, low health, menus and player settings.
 
+## Other languages
+
+The engine is also available through a C ABI, which the other bindings build on:
+
+| Language | Get it | Guide |
+| -- | -- | -- |
+| C and C++ | `ds5native` libraries and `ds5_native.h` in each [release](https://github.com/iamkaf/ds5-native/releases) | [C](https://iamkaf.github.io/ds5-native/c.html) |
+| C# (.NET 8+) | [`bindings/csharp`](https://github.com/iamkaf/ds5-native/tree/main/bindings/csharp), also zipped in each release | [C#](https://iamkaf.github.io/ds5-native/csharp.html) |
+| JavaScript (browser) | `npm install ds5-native` | [Web](https://iamkaf.github.io/ds5-native/web.html) |
+
 ## Platform setup
 
 **Linux.** The library uses `/dev/hidraw*`. Most desktops grant the logged-in user access to
@@ -159,6 +174,9 @@ cargo run --release -p ds5-native --example game_loop
 ```
 
 ## Documentation
+
+The documentation site, [iamkaf.github.io/ds5-native](https://iamkaf.github.io/ds5-native/),
+collects everything below plus the C, C# and web guides.
 
 - [API reference](https://docs.rs/ds5-native)
 - [Compatibility matrix](https://github.com/iamkaf/ds5-native/blob/main/docs/compatibility.md)

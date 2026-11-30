@@ -62,8 +62,110 @@ jobs:
             ds5-diag-*.tar.gz
           if-no-files-found: error
 
+  ffi:
+    name: C library ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: x86_64-linux
+          - os: windows-latest
+            name: x86_64-windows
+          - os: macos-latest
+            name: universal-macos
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Build
+        shell: bash
+        run: |
+          name="ds5native-${TAG}-${{ matrix.name }}"
+          mkdir -p "$name/include" "$name/lib"
+          cp crates/ds5-native-ffi/include/ds5_native.h "$name/include/"
+          cp LICENSE-MIT LICENSE-APACHE "$name/"
+          case "${{ runner.os }}" in
+            Linux)
+              cargo build --profile dist --locked -p ds5-native-ffi
+              cp target/dist/libds5native.so target/dist/libds5native.a "$name/lib/"
+              tar czf "$name.tar.gz" "$name" ;;
+            Windows)
+              cargo build --profile dist --locked -p ds5-native-ffi
+              cp target/dist/ds5native.dll target/dist/ds5native.dll.lib target/dist/ds5native.lib "$name/lib/"
+              7z a "$name.zip" "$name" > /dev/null ;;
+            macOS)
+              for t in aarch64-apple-darwin x86_64-apple-darwin; do
+                cargo build --profile dist --locked -p ds5-native-ffi --target "$t"
+              done
+              lipo -create -output "$name/lib/libds5native.dylib" \
+                target/aarch64-apple-darwin/dist/libds5native.dylib target/x86_64-apple-darwin/dist/libds5native.dylib
+              lipo -create -output "$name/lib/libds5native.a" \
+                target/aarch64-apple-darwin/dist/libds5native.a target/x86_64-apple-darwin/dist/libds5native.a
+              install_name_tool -id @rpath/libds5native.dylib "$name/lib/libds5native.dylib"
+              tar czf "$name.tar.gz" "$name" ;;
+          esac
+      - name: C# binding source
+        if: runner.os == 'Linux'
+        run: |
+          name="ds5native-csharp-${TAG}"
+          mkdir "$name"
+          cp -r bindings/csharp/Ds5Native bindings/csharp/Example docs/csharp.md LICENSE-MIT LICENSE-APACHE "$name/"
+          zip -qr "$name.zip" "$name"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffi-${{ matrix.name }}
+          path: |
+            ds5native-*.zip
+            ds5native-*.tar.gz
+          if-no-files-found: error
+
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Check the tag matches the package version
+        run: test "v$(node -p 'require("./package.json").version')" = "$TAG"
+      - run: npm ci
+      - run: npm run build:wasm
+      - run: npm test
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::notice::NPM_TOKEN is not set; skipping npm"
+            exit 0
+          fi
+          version=$(node -p 'require("./package.json").version')
+          if npm view "ds5-native@$version" version > /dev/null 2>&1; then
+            echo "::notice::ds5-native@$version is already on npm"
+            exit 0
+          fi
+          npm publish --provenance --access public
+
   publish:
-    needs: diag
+    needs: [diag, ffi, npm]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -79,20 +181,25 @@ jobs:
           test "v$version" = "$TAG" || { echo "::error::tag $TAG does not match crate version $version"; exit 1; }
       - uses: actions/download-artifact@v8
         with:
-          pattern: diag-*
+          pattern: "*"
           merge-multiple: true
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag
-          gh release upload "$TAG" ds5-diag-*.zip ds5-diag-*.tar.gz --clobber
+          gh release upload "$TAG" ds5-diag-*.zip ds5-diag-*.tar.gz ds5native-*.zip ds5native-*.tar.gz --clobber
       - name: Publish to crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
             echo "::notice::CARGO_REGISTRY_TOKEN is not set; skipping crates.io"
+            exit 0
+          fi
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "ds5-native") | .version')
+          if curl -fsS -A "ds5-native-release" "https://crates.io/api/v1/crates/ds5-native/$version" > /dev/null 2>&1; then
+            echo "::notice::ds5-native $version is already on crates.io"
             exit 0
           fi
           cargo publish -p ds5-native --locked

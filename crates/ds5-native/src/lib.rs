@@ -30,6 +30,8 @@
 //! - [`audio`]: speaker, microphone and the USB audio interface.
 //! - [`protocol`]: pure encoders and decoders for every report, usable with your own HID layer.
 //! - [`hid`]: device discovery and raw report I/O.
+//! - [`session`]: the same driver without threads or I/O, for hosts with their own HID layer
+//!   (WebHID, an engine's input system).
 //!
 //! # Threads and latency
 //!
@@ -49,6 +51,7 @@ pub mod haptics;
 pub mod hid;
 mod hub;
 pub mod protocol;
+pub mod session;
 mod util;
 
 pub use controller::{

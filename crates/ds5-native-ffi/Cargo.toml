@@ -1,0 +1,20 @@
+[package]
+name = "ds5-native-ffi"
+description = "C ABI for ds5-native, used by the C, C# and WebAssembly bindings"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+name = "ds5native"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+ds5-native = { path = "../ds5-native" }

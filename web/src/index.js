@@ -1,0 +1,530 @@
+// ds5-native for the browser: the ds5-native engine compiled to WebAssembly, driven over WebHID.
+//
+// Works in Chromium-based browsers (Chrome, Edge, Opera) on desktop. Over Bluetooth the
+// controller gets waveform HD haptics; over USB the browser cannot reach the controller's audio
+// channels, so haptics play through rumble emulation.
+
+const VENDOR_SONY = 0x054c;
+const PRODUCTS = [0x0ce6, 0x0df2];
+const TICK_MS = 10.667;
+const MAX_REPORT = 547;
+
+/** Effect identifiers, in the order of the C `ds5_effect` enum. */
+export const Effect = Object.freeze({
+  footstep: 0,
+  impact: 1,
+  hit: 2,
+  explosion: 3,
+  gunshot: 4,
+  automaticFire: 5,
+  reload: 6,
+  dryFire: 7,
+  rain: 8,
+  wind: 9,
+  thunder: 10,
+  earthquake: 11,
+  engine: 12,
+  road: 13,
+  heartbeat: 14,
+  uiTick: 15,
+  uiConfirm: 16,
+  uiError: 17,
+});
+
+export const Surface = Object.freeze({
+  concrete: 0,
+  wood: 1,
+  metal: 2,
+  grass: 3,
+  gravel: 4,
+  sand: 5,
+  snow: 6,
+  water: 7,
+  mud: 8,
+});
+
+export const Gun = Object.freeze({ pistol: 0, rifle: 1, shotgun: 2, smg: 3, sniper: 4 });
+
+export const Wave = Object.freeze({ sine: 0, square: 1, triangle: 2, saw: 3, noise: 4 });
+
+export const Button = Object.freeze({
+  square: 1 << 0,
+  cross: 1 << 1,
+  circle: 1 << 2,
+  triangle: 1 << 3,
+  l1: 1 << 4,
+  r1: 1 << 5,
+  l2: 1 << 6,
+  r2: 1 << 7,
+  create: 1 << 8,
+  options: 1 << 9,
+  l3: 1 << 10,
+  r3: 1 << 11,
+  ps: 1 << 12,
+  touchpad: 1 << 13,
+  mute: 1 << 14,
+  up: 1 << 15,
+  right: 1 << 16,
+  down: 1 << 17,
+  left: 1 << 18,
+  edgeFnLeft: 1 << 19,
+  edgeFnRight: 1 << 20,
+  edgePaddleLeft: 1 << 21,
+  edgePaddleRight: 1 << 22,
+});
+
+const TRIGGER_MODES = {
+  off: [0, []],
+  feedback: [1, ["start", "strength"]],
+  weapon: [2, ["start", "end", "strength"]],
+  vibration: [3, ["start", "amplitude", "frequency"]],
+  multiFeedback: [4, []],
+  slope: [5, ["start", "end", "startStrength", "endStrength"]],
+  multiVibration: [6, ["frequency"]],
+  bow: [7, ["start", "end", "strength", "snap"]],
+  galloping: [8, ["start", "end", "firstFoot", "secondFoot", "frequency"]],
+  machine: [9, ["start", "end", "amplitudeA", "amplitudeB", "frequency", "period"]],
+};
+
+/** A loaded WebAssembly engine. Load once and share between controllers. */
+export class Engine {
+  /** @param {WebAssembly.Instance} instance */
+  constructor(instance) {
+    this.x = instance.exports;
+    this.scratch = this.x.ds5_alloc(1024);
+  }
+
+  get memory() {
+    return new Uint8Array(this.x.memory.buffer);
+  }
+
+  get view() {
+    return new DataView(this.x.memory.buffer);
+  }
+
+  /** The library version as "major.minor.patch". */
+  version() {
+    const v = this.x.ds5_version();
+    return `${v >> 16}.${(v >> 8) & 0xff}.${v & 0xff}`;
+  }
+
+  lastError() {
+    const p = this.x.ds5_last_error();
+    const m = this.memory;
+    let end = p;
+    while (m[end] !== 0) end++;
+    return new TextDecoder().decode(m.subarray(p, end));
+  }
+
+  check(status, what) {
+    if (status !== 0) throw new Error(`${what}: ${this.lastError() || `status ${status}`}`);
+  }
+}
+
+/**
+ * Loads the engine. By default the .wasm file next to this module is fetched.
+ * @param {string | URL | BufferSource} [source]
+ */
+export async function load(source = new URL("./ds5native.wasm", import.meta.url)) {
+  let module;
+  if (source instanceof ArrayBuffer || ArrayBuffer.isView(source)) {
+    module = await WebAssembly.compile(source);
+  } else if (typeof fetch === "function") {
+    const response = await fetch(source);
+    module = await (WebAssembly.compileStreaming
+      ? WebAssembly.compileStreaming(Promise.resolve(response))
+      : WebAssembly.compile(await response.arrayBuffer()));
+  } else {
+    throw new Error("pass the .wasm bytes to load() where fetch is unavailable");
+  }
+  return new Engine(await WebAssembly.instantiate(module, {}));
+}
+
+/** A playing sound or effect. */
+export class Voice {
+  constructor(engine, ptr) {
+    this.e = engine;
+    this.ptr = ptr;
+  }
+  setGain(gain) {
+    this.e.x.ds5_voice_set_gain(this.ptr, gain);
+    return this;
+  }
+  /** -1 left grip only, 0 both, 1 right grip only. */
+  setPan(pan) {
+    this.e.x.ds5_voice_set_pan(this.ptr, pan);
+    return this;
+  }
+  /** Live parameter 0..3 read by continuous effects (rain intensity, engine rpm...). */
+  setParam(index, value) {
+    this.e.x.ds5_voice_set_param(this.ptr, index, value);
+    return this;
+  }
+  stop(fadeSeconds = 0.01) {
+    this.e.x.ds5_voice_stop(this.ptr, fadeSeconds);
+  }
+  get playing() {
+    return this.e.x.ds5_voice_is_playing(this.ptr) === 1;
+  }
+  /** Releases the handle (the sound keeps playing). */
+  release() {
+    if (this.ptr) this.e.x.ds5_voice_free(this.ptr);
+    this.ptr = 0;
+  }
+}
+
+/** Plays haptics into a session or an offline engine. */
+export class Haptics {
+  constructor(engine, ptr) {
+    this.e = engine;
+    this.ptr = ptr;
+  }
+
+  #voice(status, what, outPtr) {
+    this.e.check(status, what);
+    return new Voice(this.e, this.e.view.getUint32(outPtr, true));
+  }
+
+  /**
+   * Plays a library effect.
+   * @param {keyof typeof Effect | number} effect
+   * @param {number[]} [args] effect arguments, see the README
+   */
+  play(effect, args = []) {
+    const id = typeof effect === "number" ? effect : Effect[effect];
+    if (id === undefined) throw new Error(`unknown effect ${effect}`);
+    const { x, scratch } = this.e;
+    const argsPtr = scratch + 16;
+    const v = this.e.view;
+    args.slice(0, 8).forEach((a, i) => v.setFloat32(argsPtr + i * 4, a, true));
+    return this.#voice(
+      x.ds5_haptics_play_effect(this.ptr, id, argsPtr, Math.min(args.length, 8), scratch),
+      `play ${effect}`,
+      scratch,
+    );
+  }
+
+  /** A tone: { wave, freq, freqEnd, attack, hold, decay, gain, pan } (seconds, Hz). */
+  tone({
+    wave = "sine",
+    freq = 60,
+    freqEnd = freq,
+    attack = 0.005,
+    hold = 0,
+    decay = 0.2,
+    gain = 0.8,
+    pan = 0,
+  } = {}) {
+    const { x, scratch } = this.e;
+    const t = scratch + 64;
+    const v = this.e.view;
+    v.setUint32(t, typeof wave === "number" ? wave : Wave[wave], true);
+    [freq, freqEnd, attack, hold, decay, gain, pan].forEach((n, i) =>
+      v.setFloat32(t + 4 + i * 4, n, true),
+    );
+    return this.#voice(x.ds5_haptics_play_tone(this.ptr, t, scratch), "tone", scratch);
+  }
+
+  /** Interleaved stereo float frames (left, right) at `rate` Hz. */
+  pcm(frames, rate, loop = false) {
+    const { x, scratch } = this.e;
+    const bytes = frames.length * 4;
+    const p = x.ds5_alloc(bytes);
+    new Float32Array(x.memory.buffer, p, frames.length).set(frames);
+    try {
+      return this.#voice(
+        x.ds5_haptics_play_pcm(this.ptr, p, frames.length >> 1, rate, loop ? 1 : 0, scratch),
+        "pcm",
+        scratch,
+      );
+    } finally {
+      x.ds5_dealloc(p, bytes);
+    }
+  }
+
+  /** A WAV file (ArrayBuffer or Uint8Array). */
+  wav(data, loop = false) {
+    const { x, scratch } = this.e;
+    const src = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const p = x.ds5_alloc(src.length);
+    new Uint8Array(x.memory.buffer, p, src.length).set(src);
+    try {
+      return this.#voice(
+        x.ds5_haptics_play_wav(this.ptr, p, src.length, loop ? 1 : 0, scratch),
+        "wav",
+        scratch,
+      );
+    } finally {
+      x.ds5_dealloc(p, src.length);
+    }
+  }
+
+  stopAll() {
+    this.e.x.ds5_haptics_stop_all(this.ptr);
+  }
+
+  set masterGain(gain) {
+    this.e.x.ds5_haptics_set_master_gain(this.ptr, gain);
+  }
+
+  get activeVoices() {
+    return this.e.x.ds5_haptics_active_voices(this.ptr);
+  }
+}
+
+function decodeInput(v, p) {
+  const u8 = (o) => v.getUint8(p + o);
+  const touch = (o) => ({
+    active: u8(o) === 1,
+    id: u8(o + 1),
+    x: v.getUint16(p + o + 2, true),
+    y: v.getUint16(p + o + 4, true),
+  });
+  const f3 = (o) => [0, 1, 2].map((i) => v.getFloat32(p + o + i * 4, true));
+  const norm = (b) => Math.max(-1, Math.min(1, (b - 127.5) / 127.5));
+  return {
+    leftStick: { x: norm(u8(0)), y: norm(u8(1)) },
+    rightStick: { x: norm(u8(2)), y: norm(u8(3)) },
+    l2: u8(4) / 255,
+    r2: u8(5) / 255,
+    full: u8(7) === 1,
+    buttons: v.getUint32(p + 8, true),
+    gyro: f3(24),
+    accel: f3(36),
+    accelRaw: [0, 1, 2].map((i) => v.getInt16(p + 18 + i * 2, true)),
+    sensorTimestamp: v.getUint32(p + 48, true),
+    touches: [touch(52), touch(58)],
+    battery: u8(64),
+    charging: ["discharging", "charging", "full", "error", "unknown"][u8(65)] ?? "unknown",
+    headphones: u8(66) === 1,
+    externalMic: u8(67) === 1,
+    micMuted: u8(68) === 1,
+  };
+}
+
+/** A DualSense connected over WebHID. */
+export class DualSense extends EventTarget {
+  /**
+   * Shows the browser's device picker. Must be called from a user gesture (a click).
+   * @param {Engine} engine
+   */
+  static async request(engine) {
+    if (!("hid" in navigator)) throw new Error("WebHID is not available in this browser");
+    const devices = await navigator.hid.requestDevice({
+      filters: PRODUCTS.map((productId) => ({ vendorId: VENDOR_SONY, productId })),
+    });
+    return devices.length ? DualSense.open(engine, devices[0]) : null;
+  }
+
+  /** Controllers this site was already given access to. */
+  static async known(engine) {
+    if (!("hid" in navigator)) return [];
+    const devices = (await navigator.hid.getDevices()).filter(
+      (d) => d.vendorId === VENDOR_SONY && PRODUCTS.includes(d.productId),
+    );
+    return Promise.all(devices.map((d) => DualSense.open(engine, d)));
+  }
+
+  /** @param {Engine} engine @param {HIDDevice} device */
+  static async open(engine, device) {
+    if (!device.opened) await device.open();
+    const pad = new DualSense(engine, device);
+    await pad.#init();
+    return pad;
+  }
+
+  constructor(engine, device) {
+    super();
+    this.e = engine;
+    this.device = device;
+    const outIds = device.collections.flatMap((c) => c.outputReports.map((r) => r.reportId));
+    this.transport = outIds.includes(0x32) ? "bluetooth" : "usb";
+    this.session = engine.x.ds5_session_new(this.transport === "bluetooth" ? 1 : 0);
+    this.haptics = new Haptics(engine, engine.x.ds5_session_haptics(this.session));
+    this.inBuf = engine.x.ds5_alloc(128);
+    this.outBuf = engine.x.ds5_alloc(MAX_REPORT);
+    this.inputBuf = engine.x.ds5_alloc(72);
+    this.trigBuf = engine.x.ds5_alloc(32);
+    this.stats = { inputReports: 0, outputReports: 0, hapticBlocks: 0, lateTicks: 0, errors: 0 };
+    this.closed = false;
+    this.next = 0;
+    this.timer = 0;
+    this.onInput = (event) => this.#handleInput(event);
+  }
+
+  async #init() {
+    const x = this.e.x;
+    for (const [id, size] of [
+      [0x05, 41],
+      [0x20, 64],
+      [0x09, 20],
+    ]) {
+      try {
+        const dv = await this.device.receiveFeatureReport(id);
+        let bytes = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+        if (bytes[0] !== id || bytes.length < size) bytes = Uint8Array.of(id, ...bytes);
+        this.e.memory.set(bytes.subarray(0, 128), this.inBuf);
+        x.ds5_session_handle_feature(this.session, this.inBuf, Math.min(bytes.length, 128));
+        if (id === 0x20 && bytes.length >= 46) {
+          const v = bytes[44] | (bytes[45] << 8);
+          this.firmware = `${(v >> 8).toString(16).padStart(2, "0")}.${(v & 0xff).toString(16).padStart(2, "0")}`;
+        }
+      } catch {
+        // Feature reads are best effort; input still works without them.
+      }
+    }
+    this.device.addEventListener("inputreport", this.onInput);
+    this.#schedule(0);
+  }
+
+  #handleInput(event) {
+    const data = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
+    const m = this.e.memory;
+    m[this.inBuf] = event.reportId;
+    m.set(data.subarray(0, 127), this.inBuf + 1);
+    if (this.e.x.ds5_session_handle_input(this.session, this.inBuf, data.length + 1) === 0) {
+      this.stats.inputReports++;
+      this.dispatchEvent(new Event("input"));
+    }
+  }
+
+  /** The latest input: sticks (-1..1), triggers (0..1), buttons (Button bits), motion, touch. */
+  get input() {
+    this.e.x.ds5_session_input(this.session, this.inputBuf);
+    return decodeInput(this.e.view, this.inputBuf);
+  }
+
+  #send() {
+    const x = this.e.x;
+    for (;;) {
+      const n = x.ds5_session_poll(this.session, this.outBuf, MAX_REPORT);
+      if (n === 0) return;
+      const report = this.e.memory.slice(this.outBuf, this.outBuf + n);
+      if (report[0] === 0x32) this.stats.hapticBlocks++;
+      else this.stats.outputReports++;
+      this.device.sendReport(report[0], report.subarray(1)).catch(() => this.stats.errors++);
+    }
+  }
+
+  #schedule(delay) {
+    if (this.closed) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.#pump(), Math.max(0, delay));
+  }
+
+  #pump() {
+    if (this.closed) return;
+    const x = this.e.x;
+    const now = performance.now();
+    if (x.ds5_session_wants_tick(this.session)) {
+      if (!this.next || now - this.next > TICK_MS * 4) {
+        if (this.next) this.stats.lateTicks++;
+        this.next = now;
+      }
+      // Catch up if the timer fired late, so the controller's buffer stays fed.
+      while (this.next <= now + 1) {
+        x.ds5_session_tick(this.session);
+        this.#send();
+        this.next += TICK_MS;
+      }
+      this.#schedule(this.next - performance.now());
+    } else {
+      this.next = 0;
+      this.#send();
+      this.#schedule(10);
+    }
+  }
+
+  /** Wakes the pump after a change, so output goes out within 10 ms. */
+  #changed() {
+    if (!this.next) this.#schedule(0);
+  }
+
+  setLightbar(r, g, b) {
+    this.e.x.ds5_session_set_lightbar(this.session, r, g, b);
+    this.#changed();
+  }
+
+  /** mask: bits 0..4, left to right. */
+  setPlayerLeds(mask, instant = false) {
+    this.e.x.ds5_session_set_player_leds(this.session, mask, instant ? 1 : 0);
+    this.#changed();
+  }
+
+  /** "off" | "on" | "pulse" */
+  setMuteLed(mode) {
+    this.e.x.ds5_session_set_mute_led(this.session, { off: 0, on: 1, pulse: 2 }[mode] ?? 0);
+    this.#changed();
+  }
+
+  /** Classic rumble, 0..255 each. While non-zero, HD haptics are muted by the controller. */
+  setRumble(low, high) {
+    this.e.x.ds5_session_set_rumble(this.session, low, high);
+    this.#changed();
+  }
+
+  /**
+   * Sets an adaptive trigger effect.
+   * @param {"left" | "right"} which
+   * @param {{ mode: string, [k: string]: any }} effect e.g. { mode: "weapon", start: 4, end: 6, strength: 6 }
+   */
+  setTrigger(which, effect) {
+    const spec = TRIGGER_MODES[effect.mode];
+    if (!spec) throw new Error(`unknown trigger mode ${effect.mode}`);
+    const [mode, names] = spec;
+    const v = this.e.view;
+    const p = this.trigBuf;
+    this.e.memory.fill(0, p, p + 32);
+    v.setUint32(p, mode, true);
+    names.forEach((name, i) => v.setUint8(p + 4 + i, effect[name] ?? 0));
+    (effect.zones ?? []).slice(0, 10).forEach((z, i) => v.setUint8(p + 10 + i, z));
+    this.e.check(
+      this.e.x.ds5_session_set_trigger(this.session, which === "left" ? 0 : 1, p),
+      "set trigger",
+    );
+    this.#changed();
+  }
+
+  /** Stops the pump and closes the device. */
+  async close() {
+    this.closed = true;
+    clearTimeout(this.timer);
+    this.device.removeEventListener("inputreport", this.onInput);
+    const x = this.e.x;
+    x.ds5_haptics_free(this.haptics.ptr);
+    x.ds5_session_free(this.session);
+    for (const [p, n] of [
+      [this.inBuf, 128],
+      [this.outBuf, MAX_REPORT],
+      [this.inputBuf, 72],
+      [this.trigBuf, 32],
+    ])
+      x.ds5_dealloc(p, n);
+    if (this.device.opened) await this.device.close();
+  }
+}
+
+/** Renders haptics without a controller, for previews and tests. */
+export class OfflineEngine {
+  constructor(engine) {
+    this.e = engine;
+    this.ptr = engine.x.ds5_engine_new();
+    this.haptics = new Haptics(engine, engine.x.ds5_engine_haptics(this.ptr));
+  }
+
+  /** Renders `frames` stereo frames at `rate` Hz into a new Float32Array (interleaved). */
+  render(frames, rate) {
+    const x = this.e.x;
+    const bytes = frames * 8;
+    const p = x.ds5_alloc(bytes);
+    x.ds5_engine_render(this.ptr, p, frames, rate);
+    const out = new Float32Array(x.memory.buffer, p, frames * 2).slice();
+    x.ds5_dealloc(p, bytes);
+    return out;
+  }
+
+  free() {
+    this.e.x.ds5_haptics_free(this.haptics.ptr);
+    this.e.x.ds5_engine_free(this.ptr);
+  }
+}

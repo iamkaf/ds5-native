@@ -21,7 +21,7 @@ jobs:
   check:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -44,6 +44,22 @@ jobs:
         run: cargo doc -p ds5-native --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: C example (offline)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cargo build -p ds5-native-ffi --locked
+          cc -std=c99 -Wall -Wextra -Werror -pedantic bindings/c/example.c \
+            -Icrates/ds5-native-ffi/include -Ltarget/debug -lds5native -o target/debug/c-example
+          LD_LIBRARY_PATH=target/debug DYLD_LIBRARY_PATH=target/debug ./target/debug/c-example --offline
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: C# example (offline)
+        shell: bash
+        run: |
+          cargo build -p ds5-native-ffi --locked
+          dotnet run --project bindings/csharp/Example -c Release -- --offline
 
   msrv:
     runs-on: ubuntu-latest
@@ -54,3 +70,31 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check on the minimum supported Rust version
         run: cargo check --workspace --all-targets --locked
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Build the WebAssembly engine
+        run: npm run build:wasm
+      - run: npm run fmt:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build:demo
+      - name: Package contents
+        run: npm pack --dry-run

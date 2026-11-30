@@ -1,0 +1,21 @@
+[book]
+title = "ds5-native"
+description = "Native Sony DualSense support: HD haptics, adaptive triggers, motion, touch, lights and audio."
+authors = ["Kaf"]
+language = "en"
+src = "../docs"
+
+[build]
+build-dir = "../target/site"
+create-missing = false
+
+[output.html]
+site-url = "/ds5-native/"
+git-repository-url = "https://github.com/iamkaf/ds5-native"
+edit-url-template = "https://github.com/iamkaf/ds5-native/edit/main/docs/{path}"
+default-theme = "light"
+preferred-dark-theme = "navy"
+no-section-label = true
+
+[output.html.search]
+enable = true

@@ -1,0 +1,78 @@
+# Web (JavaScript)
+
+```sh
+npm install ds5-native
+```
+
+The npm package is the ds5-native engine compiled to WebAssembly (about 150 KB, no imports)
+plus a small WebHID driver. It needs a Chromium-based browser (Chrome, Edge, Opera) on a
+desktop: Firefox and Safari do not implement WebHID. Pages must be served over HTTPS or from
+`localhost`.
+
+The [web demo](demo/) shows every feature.
+
+## Connect and play
+
+```js
+import { load, DualSense } from "ds5-native";
+
+const engine = await load(); // fetches ds5native.wasm next to the module
+
+button.onclick = async () => {
+  const pad = await DualSense.request(engine); // shows the browser's device picker
+  if (!pad) return;
+  pad.setLightbar(255, 80, 0);
+  pad.setTrigger("right", { mode: "weapon", start: 4, end: 6, strength: 6 });
+  pad.haptics.play("footstep", [4 /* gravel */, 0 /* left */, 0.8]);
+
+  pad.addEventListener("input", () => {
+    const { r2, buttons, gyro } = pad.input;
+  });
+};
+```
+
+`DualSense.request` must run from a user gesture. Afterwards `DualSense.known(engine)` reopens
+controllers the site was already given, without a prompt.
+
+Bundlers: import the `.wasm` as an asset URL and pass it to `load`, for example
+`load(new URL("ds5-native/ds5native.wasm", import.meta.url))`.
+
+## Haptics
+
+```js
+const rain = pad.haptics.play("rain", [1]);
+rain.setParam(0, 0.4);          // intensity, live
+rain.stop(0.5);                 // fade out
+
+pad.haptics.tone({ freq: 60, attack: 0.005, decay: 0.25, pan: -0.5 });
+pad.haptics.wav(await (await fetch("door.wav")).arrayBuffer());
+pad.haptics.masterGain = 0.8;   // player setting
+```
+
+Effects and their arguments are listed in the package's type definitions and in the
+[Haptics guide](haptics.md); the effect library is the same as in every other language.
+
+## Transports
+
+- **Bluetooth**: waveform HD haptics, streamed by the page about every 10.7 ms. Measured onset
+  is about 30 ms in a foreground tab. Browsers slow timers in background tabs, which makes
+  haptics stutter there.
+- **USB**: lights, triggers, rumble and input work. The browser cannot reach the controller's
+  USB audio channels, so haptics play through rumble emulation.
+
+## Platform notes
+
+- Linux: Chrome uses `/dev/hidraw*`; most desktops allow it. Otherwise install the
+  [udev rule](https://github.com/iamkaf/ds5-native/blob/main/udev/70-ds5-native.rules).
+- Close Steam or other software that takes the controller over.
+
+## Without a controller
+
+`OfflineEngine` renders effects to sample buffers, for previews, visualizations or tests:
+
+```js
+import { load, OfflineEngine } from "ds5-native";
+const off = new OfflineEngine(await load());
+off.haptics.play("explosion", [1]);
+const frames = off.render(6000, 3000); // 2 s at 3 kHz, interleaved left/right
+```

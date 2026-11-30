@@ -1,0 +1,308 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --text: #1c2128;
+  --muted: #5b6470;
+  --line: #d8dde3;
+  --accent: #2f6feb;
+  --accent-text: #ffffff;
+  --pressed: #e8effd;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418;
+    --panel: #181c21;
+    --text: #e6e9ed;
+    --muted: #98a1ab;
+    --line: #2c333b;
+    --accent: #4c8dff;
+    --accent-text: #0b0f14;
+    --pressed: #1d2a40;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 var(--font);
+}
+
+a {
+  color: var(--accent);
+}
+
+.wrap {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+
+.top {
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  padding: 24px 0 16px;
+  margin-bottom: 24px;
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+h1 .sub {
+  color: var(--muted);
+  font-weight: 450;
+}
+
+.lede {
+  margin: 0 0 12px;
+  max-width: 70ch;
+  color: var(--muted);
+}
+
+.links {
+  display: flex;
+  gap: 16px;
+  font-size: 14px;
+}
+
+h2 {
+  margin: 0 0 12px;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.connect {
+  margin-bottom: 16px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.grid[aria-disabled="true"] {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+
+label {
+  display: block;
+  margin: 8px 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+label.check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+label select,
+label input[type="range"] {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+
+select,
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 12px;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--accent);
+}
+
+button:active,
+button[aria-pressed="true"] {
+  background: var(--pressed);
+  border-color: var(--accent);
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+input[type="range"] {
+  accent-color: var(--accent);
+}
+
+output {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.status {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.note {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 8px 0;
+}
+
+.note ul {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+
+code,
+pre {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.loops {
+  display: grid;
+  gap: 8px;
+}
+
+.loop {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 12px;
+  align-items: center;
+}
+
+.bars {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.bar {
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  align-items: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+meter {
+  width: 100%;
+}
+
+.input {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.sticks {
+  display: flex;
+  gap: 12px;
+}
+
+.stick {
+  width: 96px;
+  height: 96px;
+}
+
+.ring {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 0.06;
+}
+
+.dot {
+  fill: var(--accent);
+}
+
+#touchpad {
+  width: 288px;
+  height: 162px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.readout {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.readout dt {
+  color: var(--muted);
+}
+
+.readout dd {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+pre {
+  white-space: pre-wrap;
+  margin: 12px 0 0;
+}
+
+.foot {
+  color: var(--muted);
+  font-size: 13px;
+  padding-top: 24px;
+  padding-bottom: 32px;
+}
+
+@media (max-width: 720px) {
+  .input {
+    grid-template-columns: 1fr;
+  }
+
+  #touchpad {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
+}

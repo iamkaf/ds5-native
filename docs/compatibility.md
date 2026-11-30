@@ -72,4 +72,4 @@ The left and right figures differ because the accelerometer sits nearer the righ
   firmware update.
 - Edge profile editing and back-button remapping.
 
-Reports that fill blank cells are welcome; see [CONTRIBUTING.md](../CONTRIBUTING.md).
+Reports that fill blank cells are welcome; see [CONTRIBUTING.md](https://github.com/iamkaf/ds5-native/blob/main/CONTRIBUTING.md).

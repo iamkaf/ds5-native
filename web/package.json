@@ -1,0 +1,54 @@
+{
+  "name": "ds5-native",
+  "version": "0.2.0",
+  "description": "Sony DualSense HD haptics, adaptive triggers, lights and input in the browser over WebHID, powered by the ds5-native engine compiled to WebAssembly",
+  "keywords": [
+    "dualsense",
+    "ps5",
+    "haptics",
+    "webhid",
+    "gamepad",
+    "adaptive-triggers",
+    "wasm"
+  ],
+  "license": "MIT OR Apache-2.0",
+  "author": "Kaf",
+  "homepage": "https://iamkaf.github.io/ds5-native/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iamkaf/ds5-native.git",
+    "directory": "web"
+  },
+  "bugs": "https://github.com/iamkaf/ds5-native/issues",
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./ds5native.wasm": "./src/ds5native.wasm"
+  },
+  "files": [
+    "src/index.js",
+    "src/index.d.ts",
+    "src/ds5native.wasm",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build:wasm": "cargo build --profile dist -p ds5-native-ffi --target wasm32-unknown-unknown && cp ../target/wasm32-unknown-unknown/dist/ds5native.wasm src/",
+    "test": "node --test test/*.test.js",
+    "lint": "oxlint src test demo scripts",
+    "fmt": "oxfmt src test demo scripts",
+    "fmt:check": "oxfmt --check src test demo scripts",
+    "typecheck": "tsc --noEmit -p .",
+    "build:demo": "node scripts/build-demo.mjs"
+  },
+  "devDependencies": {
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "typescript": "7.0.2"
+  }
+}
