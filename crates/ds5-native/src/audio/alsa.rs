@@ -23,6 +23,7 @@ dyn_api! {
         fn snd_pcm_recover(pcm: *mut c_void, err: c_int, silent: c_int) -> c_int;
         fn snd_pcm_close(pcm: *mut c_void) -> c_int;
         fn snd_pcm_nonblock(pcm: *mut c_void, nonblock: c_int) -> c_int;
+        fn snd_pcm_start(pcm: *mut c_void) -> c_int;
         fn snd_strerror(err: c_int) -> *const c_char;
     }
 }
@@ -181,11 +182,13 @@ impl Capture for AlsaCapture {
             )
         };
         if r < 0 {
-            // SAFETY: as above.
+            // SAFETY: as above; recovery re-prepares the stream, which must be started again.
             let rr = unsafe { (self.pcm.api.snd_pcm_recover)(self.pcm.pcm, r as c_int, 1) };
             if rr < 0 {
                 return Err(error(self.pcm.api, rr, "reading the microphone"));
             }
+            // SAFETY: as above.
+            unsafe { (self.pcm.api.snd_pcm_start)(self.pcm.pcm) };
             return Ok(());
         }
         for f in self.buf[..r as usize * 2].chunks_exact(2) {
@@ -213,5 +216,12 @@ pub(super) fn open_playback(device: &DeviceInfo) -> io::Result<(Box<dyn Playback
 pub(super) fn open_capture(device: &DeviceInfo) -> io::Result<Box<dyn Capture>> {
     let (api, name) = card_name(device)?;
     let pcm = Pcm::open(api, &name, STREAM_CAPTURE, 2)?;
+    // snd_pcm_set_params leaves the start threshold at the full buffer, which reads of one
+    // period never reach, so start capture explicitly.
+    // SAFETY: `pcm` is open and prepared.
+    let r = unsafe { (api.snd_pcm_start)(pcm.pcm) };
+    if r < 0 {
+        return Err(error(api, r, "starting the microphone"));
+    }
     Ok(Box::new(AlsaCapture { pcm, buf: vec![0; PERIOD * 2] }))
 }

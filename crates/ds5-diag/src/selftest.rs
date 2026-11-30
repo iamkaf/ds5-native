@@ -173,11 +173,16 @@ pub fn run(pad: &Controller) -> Vec<Check> {
         format!("{texture:.0} mg at 150 Hz"),
     ));
     match onset_ms(pad, rest) {
-        Some(ms) => checks.push(check(
-            "haptics latency",
-            ms < 80.0,
-            format!("{ms:.0} ms from play() to motion"),
-        )),
+        Some(ms) => {
+            // Measured: about 30 ms over Bluetooth, about 90-100 ms over USB audio, where the
+            // controller itself buffers the stream.
+            let limit = if path == HapticsPath::UsbAudio { 150.0 } else { 60.0 };
+            checks.push(check(
+                "haptics latency",
+                ms < limit,
+                format!("{ms:.0} ms from play() to motion (limit {limit:.0} ms)"),
+            ))
+        }
         None => checks.push(check("haptics latency", false, "no onset detected".into())),
     }
     let rumble = vibration(pad, |p| p.set_rumble(255, 255), 0.6);
