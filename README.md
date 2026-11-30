@@ -104,7 +104,8 @@ voice.set_gain(0.7); // live changes are lock-free
   block it.
 
 The [haptics guide](docs/haptics.md) covers authoring, frequencies that work well, and the
-effect library.
+effect library. The [recipes](docs/recipes.md) show complete patterns for weapons, bows,
+vehicles, weather, directional hits, low health, menus and player settings.
 
 ## Platform setup
 
@@ -162,6 +163,7 @@ cargo run --release -p ds5-native --example game_loop
 - [API reference](https://docs.rs/ds5-native)
 - [Compatibility matrix](docs/compatibility.md)
 - [Haptics guide](docs/haptics.md)
+- [Recipes](docs/recipes.md)
 - [Protocol notes](docs/protocol.md)
 - [Known limitations](docs/limitations.md)
 

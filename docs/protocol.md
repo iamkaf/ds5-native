@@ -167,7 +167,13 @@ channel.
 ## USB audio
 
 Four channels at 48 kHz: 1-2 speaker and headphone jack, 3-4 left and right actuators. On
-Windows the endpoint "Speakers (DualSense Wireless Controller)" mixes at 4 channels by
-default. ds5-native opens it in shared mode with a 10 ms buffer, which measured about 90 ms
-onset. Exclusive mode at the device's minimum period produced chopped, stretched output on
-firmware 06.30, so it is not used.
+Linux ds5-native opens the card directly (`hw:N,0`, 4 channels S16, 20 ms buffer), matched to
+the HID device through its USB parent in sysfs. On Windows the endpoint "Speakers (DualSense
+Wireless Controller)" mixes at 4 channels by default, and ds5-native opens it in shared mode
+with a 10 ms buffer. Both measured 92-96 ms onset, so the controller itself buffers its USB
+audio. WASAPI exclusive mode at the device's minimum period produced chopped, stretched output
+on firmware 06.30, so it is not used.
+
+The microphone is 2-channel 48 kHz S16 capture on the same card. With ALSA, capture has to
+be started explicitly (`snd_pcm_start`): `snd_pcm_set_params` sets the start threshold to the
+whole buffer, which one-period reads never reach.

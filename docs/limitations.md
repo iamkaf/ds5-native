@@ -3,19 +3,22 @@
 Open problems, what is known about each, and how it could be solved. Measurements are from a
 DualSense (CFI-ZCT1) with firmware 06.30.
 
-## Windows USB haptics latency is about 90 ms
+## USB haptics latency is about 90 ms
 
-**Status.** Measured with `ds5-diag latency` on Windows 11: median 92 ms from `play()` to motion
-over USB, against 30 ms over Bluetooth on Linux.
+**Status.** Measured with `ds5-diag latency`: median 92-96 ms from `play()` to motion over USB,
+on both Windows (WASAPI shared mode) and Linux (ALSA, opened directly with a 20 ms buffer).
+Bluetooth measures 30 ms.
 
-**Cause.** The stream goes through the Windows audio engine in shared mode. Shrinking our
-buffer from 20 ms to 10 ms changed little, so most of the delay is in the engine and the
-device's own buffering. Exclusive mode at the device's minimum period cut onset to about
-60 ms but produced chopped, stretched output on this firmware, so it is not used.
+**Cause.** The delay is the same with and without the Windows audio engine, and shrinking
+our buffers changed little, so most of it is buffering inside the controller's USB audio
+path. WASAPI exclusive mode at the device's minimum period started output sooner (about
+60 ms) but produced chopped, stretched output on firmware 06.30, so it is not used.
 
-**Possible fixes.** `IAudioClient3::InitializeSharedAudioStream` with the engine's minimum
-period. Exclusive mode with a different period or buffer layout. Or prefer Bluetooth: its
-latency is a third of USB's here.
+**Workarounds and possible fixes.** Start strong, predictable events a few frames early
+when the game knows them in advance (a reload, a scripted explosion). Over USB, investigate
+smaller isochronous buffering on Linux (`nrpacks`-style driver parameters) and
+`IAudioClient3` on Windows. Whether the controller accepts the Bluetooth haptics report over
+USB HID is untested; if it does, it would offer Bluetooth's latency over a cable.
 
 ## Linux USB audio needs the sound card to be free
 

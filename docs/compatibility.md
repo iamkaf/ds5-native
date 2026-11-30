@@ -17,42 +17,45 @@ hardware tested.
 
 | Feature | Linux USB | Linux BT | Windows USB | Windows BT | macOS USB | macOS BT |
 | -- | :-: | :-: | :-: | :-: | :-: | :-: |
-| Discovery, open, firmware, address | ☑️ | ✅ | ✅ | ☑️ | ☑️ | ☑️ |
-| Input reports (rate, CRC, full mode) | ☑️ | ✅ | ✅ | ☑️ | ☑️ | ☑️ |
-| Buttons, sticks, triggers | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ |
-| Gyroscope, accelerometer (calibrated) | ☑️ | ✅ | ✅ | ☑️ | ☑️ | ☑️ |
-| Touchpad, two points | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ |
-| Battery | ☑️ | ✅ | ✅ | ☑️ | ☑️ | ☑️ |
-| Lightbar, player LEDs, mute LED | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ |
-| Adaptive triggers | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ |
-| Classic rumble | ☑️ | ✅ | ✅ | ☑️ | ☑️ | ☑️ |
-| HD haptics, both actuators | ☑️ ALSA | ✅ report `0x32` | ✅ WASAPI | ☑️ | ❌ rumble fallback | ☑️ |
-| HD haptics onset latency | | 30 ms | 90 ms 🧪 | | | |
-| Speaker / headphones | ☑️ | ✅ 🧪 Opus | ✅ | ☑️ 🧪 | ❌ | ☑️ 🧪 |
-| Microphone | ☑️ | ✅ 🧪 Opus | ✅ | ☑️ 🧪 | ❌ | ☑️ 🧪 |
-| Hotplug and reconnection (`Hub`) | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ |
-| USB ↔ Bluetooth switch keeps state | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ |
-| Hide input from the desktop | ☑️ evdev grab | ☑️ evdev grab | ❌ | ❌ | ❌ | ❌ |
+| Discovery, open, firmware, address | ✅ | ✅ | ✅ | ☑️ | ☑️ | ☑️ |
+| Input reports (rate, CRC, full mode) | ✅ | ✅ | ✅ | ☑️ | ☑️ | ☑️ |
+| Buttons, sticks, triggers | ✅ | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ |
+| Gyroscope, accelerometer (calibrated) | ✅ | ✅ | ✅ | ☑️ | ☑️ | ☑️ |
+| Touchpad, two points | ✅ | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ |
+| Battery | ✅ | ✅ | ✅ | ☑️ | ☑️ | ☑️ |
+| Lightbar, player LEDs, mute LED | ✅ | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ |
+| Adaptive triggers | ✅ | ☑️ | ☑️ | ☑️ | ☑️ | ☑️ |
+| Classic rumble | ✅ | ✅ | ✅ | ☑️ | ☑️ | ☑️ |
+| HD haptics, both actuators | ✅ ALSA | ✅ report `0x32` | ✅ WASAPI | ☑️ | ❌ rumble fallback | ☑️ |
+| HD haptics onset latency | 92-96 ms 🧪 | 29-35 ms | 88-96 ms 🧪 | | | |
+| Speaker / headphones | ✅ | ✅ 🧪 Opus | ✅ | ☑️ 🧪 | ❌ | ☑️ 🧪 |
+| Microphone | ✅ | ✅ 🧪 Opus | ✅ | ☑️ 🧪 | ❌ | ☑️ 🧪 |
+| Hotplug and reconnection (`Hub`) | ✅ | ✅ | ☑️ | ☑️ | ☑️ | ☑️ |
+| USB → Bluetooth switch keeps the handle | ✅ | ✅ | ☑️ | ☑️ | ☑️ | ☑️ |
+| Hide input from the desktop | ✅ evdev grab | ✅ evdev grab | ❌ | ❌ | ❌ | ❌ |
 
-The speaker and microphone are verified together: the microphone hears a tone played
-through the speaker.
+Rows confirmed by hand (buttons, touchpad, lights, triggers, the haptic effect library) were
+checked with `ds5-diag demo` on Linux over USB; the self-test covers the rest. The speaker and
+microphone are verified together: the microphone hears a tone played through the speaker.
 
 ## Measurements
 
 From `ds5-diag selftest` with the controller resting on a table. Vibration is accelerometer RMS
 around its mean in milli-g.
 
-| | Linux BT | Windows USB |
-| -- | -- | -- |
-| Input rate | 776 reports/s | 251 reports/s |
-| Rest | 2.2-4 mg | 2.2 mg |
-| HD 60 Hz, gain 0.8 | 1160-1220 mg | 1229 mg |
-| HD left only / right only | 657 / 914 mg | 569 / 1040 mg |
-| HD 150 Hz | 355 mg | 302 mg |
-| Classic rumble, full | 455 mg | 498 mg |
-| HD after rumble stops | 1198 mg | 1223 mg |
-| Onset latency, median of 10 | 30 ms (29-35) | 92 ms (88-96) |
-| Speaker → microphone, 1 kHz | -5.9 dBFS vs -120 dBFS quiet | -16 dBFS vs -78 dBFS quiet |
+| | Linux BT | Linux USB | Windows USB |
+| -- | -- | -- | -- |
+| Input rate | 776 reports/s | 251 reports/s | 251 reports/s |
+| Rest | 2.2-4 mg | 1.6 mg | 2.2 mg |
+| HD 60 Hz, gain 0.8 | 1160-1220 mg | 1082 mg | 1243 mg |
+| HD left only / right only | 657 / 914 mg | 490 / 966 mg | 565 / 1053 mg |
+| HD 150 Hz | 355 mg | 199 mg | 261-302 mg |
+| Classic rumble, full | 455 mg | 427 mg | 500 mg |
+| HD after rumble stops | 1198 mg | 1119 mg | 1248 mg |
+| Onset latency, median of 10 | 30 ms (29-35) | 96 ms (92-96) | 92 ms (88-96) |
+| Speaker → microphone, 1 kHz | -5.9 dBFS vs -120 dBFS quiet | -2.7 vs -17.6 dBFS | -16.9 vs -86 dBFS |
+
+The left and right figures differ because the accelerometer sits nearer the right grip.
 
 ## Models
 

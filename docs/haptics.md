@@ -1,5 +1,8 @@
 # Haptics guide
 
+For ready-to-use patterns (weapons, vehicles, weather, hits from a direction), see the
+[recipes](recipes.md).
+
 The DualSense has a voice-coil actuator in each grip. They are driven by a waveform, like small
 speakers you feel instead of hear. Conventional rumble motors only offer a speed. HD haptics
 give you the whole signal: frequency, envelope and texture, independently per side.
@@ -34,9 +37,9 @@ Measured with the controller's own accelerometer (firmware 06.30, resting on a t
 | Signal | Bluetooth | USB |
 | -- | -- | -- |
 | Rest | 2-4 mg | 2 mg |
-| 60 Hz sine, gain 0.8 | 1100-1200 mg | about 1200 mg |
-| 150 Hz sine, full scale | about 350 mg | about 300 mg |
-| Classic rumble, full | about 450 mg | about 500 mg |
+| 60 Hz sine, gain 0.8 | 1100-1200 mg | 1080-1250 mg |
+| 150 Hz sine, full scale | about 350 mg | 200-300 mg |
+| Classic rumble, full | about 450 mg | 430-500 mg |
 
 Rules of thumb:
 
@@ -168,9 +171,10 @@ cargo run -p ds5-native --example bake -- haptics-wav
 
 ## Synchronizing with gameplay
 
-- Start the voice in the same frame as the visual event. Measured onset is about 30 ms over
-  Bluetooth and about 90 ms over USB on Windows, the time until the actuators move. On
-  Windows USB, start strong events a frame or two early where the game knows them in advance.
+- Start the voice in the same frame as the visual event. Measured onset, the time until the
+  actuators move, is about 30 ms over Bluetooth and about 95 ms over USB (the controller
+  buffers its USB audio). Over USB, start strong events a few frames early where the game
+  knows them in advance.
 - For trigger-driven events such as a gun's break point, read `InputState::r2` every frame
   and fire the haptic as the value crosses the effect's break zone. `game_loop` shows this.
 - Continuous effects tied to simulation (engines, rain) should be started once and steered
