@@ -44,6 +44,14 @@ jobs:
         run: cargo doc -p ds5-native --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: C++ example (offline)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cargo build -p ds5-native-ffi --locked
+          cmake -S bindings/cpp -B target/cpp-build
+          cmake --build target/cpp-build
+          LD_LIBRARY_PATH=target/debug DYLD_LIBRARY_PATH=target/debug ./target/cpp-build/ds5_cpp_example --offline
       - name: C example (offline)
         if: runner.os != 'Windows'
         shell: bash
@@ -60,6 +68,13 @@ jobs:
         run: |
           cargo build -p ds5-native-ffi --locked
           dotnet run --project bindings/csharp/Example -c Release -- --offline
+      - name: Unity runtime (offline)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          dotnet build bindings/unity/verify/Runtime.Verify.csproj
+          dotnet run --project bindings/unity/verify/Offline -c Release
+          bindings/unity/pack.sh target/debug target/unity-check.tgz
 
   msrv:
     runs-on: ubuntu-latest
@@ -68,8 +83,30 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.85.0
       - uses: Swatinem/rust-cache@v2
+      # The Godot extension needs a newer Rust (godot-rust requires 1.94) and is checked in
+      # its own job.
       - name: Check on the minimum supported Rust version
-        run: cargo check --workspace --all-targets --locked
+        run: cargo check --workspace --all-targets --locked --exclude ds5-native-godot
+
+  godot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GODOT_VERSION: 4.7.2-stable
+      GODOT_SHA512: 9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Godot
+        run: |
+          zip="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fsSL -o "$RUNNER_TEMP/$zip" "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/$zip"
+          echo "${GODOT_SHA512}  $RUNNER_TEMP/$zip" | sha512sum -c -
+          unzip -q "$RUNNER_TEMP/$zip" -d "$RUNNER_TEMP/godot"
+          echo "GODOT=$(ls "$RUNNER_TEMP"/godot/Godot_*)" >> "$GITHUB_ENV"
+      - name: Headless tests
+        run: bindings/godot/test/run_tests.sh
 
   web:
     runs-on: ubuntu-latest

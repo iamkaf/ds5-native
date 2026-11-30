@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Compiles the Unity package's runtime as a plain netstandard2.1 library with C# 9, the language
+    level of Unity 2021.3, so API and syntax problems show up without the editor. Runtime/Unity is
+    excluded: it depends on UnityEngine and is only compiled by Unity.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <RootNamespace>Ds5Native</RootNamespace>
+    <AssemblyName>Ds5Native.Runtime</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../com.iamkaf.ds5-native/Runtime/**/*.cs" Exclude="../com.iamkaf.ds5-native/Runtime/Unity/**" />
+    <InternalsVisibleTo Include="Offline" />
+  </ItemGroup>
+
+</Project>

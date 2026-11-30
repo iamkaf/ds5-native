@@ -1,0 +1,8 @@
+; Headless test project for the ds5-native GDExtension. Run test/run_tests.sh.
+config_version=5
+
+[application]
+config/name="ds5-native-godot-test"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="ds5-native-godot-test"
+config/features=PackedStringArray("4.3")

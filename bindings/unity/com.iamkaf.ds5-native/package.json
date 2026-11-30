@@ -1,0 +1,32 @@
+{
+  "name": "com.iamkaf.ds5-native",
+  "displayName": "ds5-native (DualSense)",
+  "version": "0.3.0",
+  "unity": "2021.3",
+  "description": "Native DualSense support for Windows, Linux and macOS: HD haptics, adaptive triggers, motion, touch, lights and audio over USB and Bluetooth, through the ds5-native C library.",
+  "keywords": [
+    "dualsense",
+    "ps5",
+    "haptics",
+    "adaptive triggers",
+    "controller",
+    "gamepad"
+  ],
+  "author": {
+    "name": "Kaf",
+    "url": "https://github.com/iamkaf"
+  },
+  "license": "MIT OR Apache-2.0",
+  "documentationUrl": "https://iamkaf.github.io/ds5-native/unity.html",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iamkaf/ds5-native.git"
+  },
+  "samples": [
+    {
+      "displayName": "Basic",
+      "description": "Footsteps on the left stick, a weapon trigger with a gunshot on R2 and a lightbar color.",
+      "path": "Samples~/Basic"
+    }
+  ]
+}

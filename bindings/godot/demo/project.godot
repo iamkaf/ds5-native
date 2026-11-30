@@ -1,0 +1,11 @@
+; Demo for the ds5-native GDExtension. Run `../install.sh .` here once, then open the project.
+config_version=5
+
+[application]
+config/name="ds5-native Godot demo"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.3")
+
+[display]
+window/size/viewport_width=720
+window/size/viewport_height=360

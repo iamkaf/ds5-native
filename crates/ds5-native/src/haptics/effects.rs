@@ -661,6 +661,45 @@ pub fn earthquake() -> impl Source {
     }
 }
 
+/// A continuous oscillator steered live, for tuning and haptic design tools.
+///
+/// Parameter 0 sets the frequency in Hz (glides smoothly; starts at `freq`), parameter 1 the
+/// level `0.0..=1.0` (starts at `1.0`).
+pub fn oscillator(wave: synth::Wave, freq: f32) -> impl Source {
+    LiveOscillator { wave, freq, level: 1.0, phase: 0.0, started: false }
+}
+
+#[derive(Debug)]
+struct LiveOscillator {
+    wave: synth::Wave,
+    freq: f32,
+    level: f32,
+    phase: f32,
+    started: bool,
+}
+
+impl Source for LiveOscillator {
+    fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
+        let target_f =
+            if ctx.params[0] > 0.0 { ctx.params[0].clamp(1.0, 2000.0) } else { self.freq };
+        let target_l =
+            if self.started || ctx.params[1] != 0.0 { ctx.params[1].clamp(0.0, 1.0) } else { 1.0 };
+        if ctx.params[1] != 0.0 {
+            self.started = true;
+        }
+        // About 20 ms of smoothing on both, independent of the sample rate.
+        let k = 1.0 - (-ctx.dt() / 0.02).exp();
+        for f in out.iter_mut() {
+            self.freq += (target_f - self.freq) * k;
+            self.level += (target_l - self.level) * k;
+            let v = synth::Oscillator::shape(self.wave, self.phase) * self.level;
+            *f = [v, v];
+            self.phase = (self.phase + self.freq * ctx.dt()).fract();
+        }
+        Status::Playing
+    }
+}
+
 /// A menu cursor tick.
 pub fn ui_tick() -> impl Source {
     synth::ping(260.0, 0.01).gain(0.5)
@@ -801,6 +840,7 @@ mod tests {
             ("road", road(20.0, 3.0).boxed()),
             ("earthquake", earthquake().boxed()),
             ("auto", automatic_fire(Gun::Smg, 900.0).boxed()),
+            ("oscillator", oscillator(synth::Wave::Sine, 60.0).boxed()),
         ] {
             let (len, e) = energy(s, 3000, 2.0);
             assert_eq!(len, 6000, "{name} stopped");

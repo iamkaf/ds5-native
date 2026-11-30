@@ -1,0 +1,7 @@
+# Libraries are copied in by test/run_tests.sh and the demo's setup script.
+bin/
+# Addon copies inside the test and demo projects.
+test/addons/
+demo/addons/
+.godot/
+*.uid

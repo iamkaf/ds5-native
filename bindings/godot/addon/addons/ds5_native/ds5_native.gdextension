@@ -1,0 +1,14 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.3
+; The library is not hot-reloadable: it owns threads that talk to the controllers.
+reloadable = false
+
+; One file per platform serves the editor, debug and release exports alike.
+[libraries]
+linux.debug.x86_64 = "res://addons/ds5_native/bin/libds5_native_godot.linux.x86_64.so"
+linux.release.x86_64 = "res://addons/ds5_native/bin/libds5_native_godot.linux.x86_64.so"
+windows.debug.x86_64 = "res://addons/ds5_native/bin/ds5_native_godot.windows.x86_64.dll"
+windows.release.x86_64 = "res://addons/ds5_native/bin/ds5_native_godot.windows.x86_64.dll"
+macos.debug = "res://addons/ds5_native/bin/libds5_native_godot.macos.dylib"
+macos.release = "res://addons/ds5_native/bin/libds5_native_godot.macos.dylib"

@@ -22,11 +22,11 @@ companion app.
 - **Connections**: discovery, hotplug, reconnection and switching between USB and Bluetooth
   without losing state.
 - **Platforms**: Linux and Windows natively; macOS through IOHIDManager.
-- **Languages**: Rust, C and C++, C# (.NET 8+), and JavaScript in the browser through
-  WebAssembly and WebHID.
+- **Languages and engines**: Rust, C, C++, C# (.NET 8+), Unity, Godot 4, and JavaScript in
+  the browser through WebAssembly and WebHID.
 
-**[Documentation](https://iamkaf.github.io/ds5-native/)** · **[Web demo](https://iamkaf.github.io/ds5-native/demo/)**
-(Chrome or Edge, with a DualSense connected)
+**[Documentation](https://iamkaf.github.io/ds5-native/)** · **[Studio](https://iamkaf.github.io/ds5-native/demo/)**:
+feel it in Chrome or Edge with a DualSense, or preview it without one.
 
 Hardware status, platform by platform, is in the [compatibility matrix](https://github.com/iamkaf/ds5-native/blob/main/docs/compatibility.md).
 What is verified on hardware is marked as such; the rest is labelled untested or experimental.
@@ -118,7 +118,10 @@ The engine is also available through a C ABI, which the other bindings build on:
 
 | Language | Get it | Guide |
 | -- | -- | -- |
-| C and C++ | `ds5native` libraries and `ds5_native.h` in each [release](https://github.com/iamkaf/ds5-native/releases) | [C](https://iamkaf.github.io/ds5-native/c.html) |
+| C | `ds5native` libraries and `ds5_native.h` in each [release](https://github.com/iamkaf/ds5-native/releases) | [C](https://iamkaf.github.io/ds5-native/c.html) |
+| C++ | Header-only RAII wrapper `ds5_native.hpp`, included in the release archives | [C++](https://iamkaf.github.io/ds5-native/cpp.html) |
+| Unity | `com.iamkaf.ds5-native-<version>.tgz` in each release (Package Manager → Add package from tarball) | [Unity](https://iamkaf.github.io/ds5-native/unity.html) |
+| Godot 4.3+ | `ds5-native-godot-<version>.zip` in each release (copy `addons/ds5_native`) | [Godot](https://iamkaf.github.io/ds5-native/godot.html) |
 | C# (.NET 8+) | [`bindings/csharp`](https://github.com/iamkaf/ds5-native/tree/main/bindings/csharp), also zipped in each release | [C#](https://iamkaf.github.io/ds5-native/csharp.html) |
 | JavaScript (browser) | `npm install ds5-native` | [Web](https://iamkaf.github.io/ds5-native/web.html) |
 

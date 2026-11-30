@@ -9,12 +9,15 @@ The core is a Rust library. The same engine is available to other languages:
 | Language | Package | Guide |
 | -- | -- | -- |
 | Rust | [`ds5-native` on crates.io](https://crates.io/crates/ds5-native) | [Rust](rust.md) |
-| C and C++ | `ds5native` shared/static library and `ds5_native.h`, attached to each [GitHub release](https://github.com/iamkaf/ds5-native/releases) | [C](c.md) |
+| C | `ds5native` shared/static library and `ds5_native.h`, attached to each [GitHub release](https://github.com/iamkaf/ds5-native/releases) | [C](c.md) |
+| C++ | Header-only `ds5_native.hpp` (in the release archives) | [C++](cpp.md) |
+| Unity | Package tarball in each release | [Unity](unity.md) |
+| Godot 4.3+ | GDExtension zip in each release | [Godot](godot.md) |
 | C# (.NET 8+) | P/Invoke wrapper in [`bindings/csharp`](https://github.com/iamkaf/ds5-native/tree/main/bindings/csharp) | [C#](csharp.md) |
 | JavaScript (browser) | [`ds5-native` on npm](https://www.npmjs.com/package/ds5-native): WebAssembly + WebHID | [Web](web.md) |
 
-**Try it now:** the [web demo](demo/) runs in Chrome or Edge with a DualSense connected by
-Bluetooth or USB.
+**Try it now:** [ds5-native Studio](demo/) runs in Chrome or Edge with a DualSense connected by
+Bluetooth or USB, and has a preview mode for anyone without one.
 
 ## What it does
 

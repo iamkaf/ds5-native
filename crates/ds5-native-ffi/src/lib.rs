@@ -432,6 +432,16 @@ fn effect_source(effect: u32, args: &[f32]) -> Option<Box<dyn Source>> {
         15 => effects::ui_tick().boxed(),
         16 => effects::ui_confirm().boxed(),
         17 => effects::ui_error().boxed(),
+        18 => effects::oscillator(
+            match arg(args, 0, 0.0) as u32 {
+                1 => Wave::Square,
+                2 => Wave::Triangle,
+                3 => Wave::Saw,
+                _ => Wave::Sine,
+            },
+            arg(args, 1, 60.0),
+        )
+        .boxed(),
         _ => return None,
     })
 }
@@ -781,6 +791,28 @@ pub unsafe extern "C" fn ds5_session_poll(s: *mut ds5_session, out: *mut u8, cap
         Poll::Report(n) => n,
         Poll::Idle => 0,
     })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ds5_session_last_block(
+    s: *const ds5_session,
+    out: *mut f32,
+    cap: usize,
+) -> usize {
+    // SAFETY: valid handle or null.
+    let Some(s) = (unsafe { s.as_ref() }) else { return 0 };
+    if out.is_null() {
+        return 0;
+    }
+    let block = s.0.last_block();
+    let n = block.len().min(cap);
+    // SAFETY: the caller provides `cap` stereo frames (2 floats each).
+    let dst = unsafe { std::slice::from_raw_parts_mut(out, n * 2) };
+    for (d, f) in dst.chunks_exact_mut(2).zip(block.iter()) {
+        d[0] = f[0];
+        d[1] = f[1];
+    }
+    n
 }
 
 #[unsafe(no_mangle)]

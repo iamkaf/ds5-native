@@ -1,0 +1,23 @@
+[package]
+name = "ds5-native-godot"
+description = "Godot 4 GDExtension for ds5-native: DualSense HD haptics, adaptive triggers, input and lights"
+publish = false
+version.workspace = true
+edition.workspace = true
+# The godot crate (gdext 0.5) needs Rust 1.94, newer than the rest of the workspace.
+rust-version = "1.94"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+name = "ds5_native_godot"
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+ds5-native = { path = "../../../crates/ds5-native" }
+# api-4-3: the extension loads in Godot 4.3 and every later 4.x release.
+godot = { version = "0.5.6", features = ["api-4-3"] }

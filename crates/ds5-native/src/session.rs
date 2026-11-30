@@ -242,6 +242,12 @@ impl Session {
         self.sent = None;
     }
 
+    /// The last 32 haptics frames rendered by [`tick`](Self::tick) (left, right), for
+    /// visualizing what the grips are playing. Silent while nothing plays.
+    pub fn last_block(&self) -> &[Frame] {
+        &self.block
+    }
+
     /// Renders haptics into `out` at `rate` Hz for hosts that output them themselves
     /// ([`SessionHaptics::External`]). Returns whether anything is playing.
     pub fn render_haptics(&mut self, out: &mut [Frame], rate: f32) -> bool {
@@ -260,6 +266,7 @@ impl Session {
                     self.streaming = true;
                 }
                 if !self.streaming {
+                    self.block = [[0.0; 2]; bt_audio::FRAMES_PER_BLOCK];
                     return false;
                 }
                 if !self.mixer.render(&mut self.block, bt_audio::HAPTICS_RATE as f32) {

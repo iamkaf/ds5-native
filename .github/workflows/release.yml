@@ -87,7 +87,7 @@ jobs:
         run: |
           name="ds5native-${TAG}-${{ matrix.name }}"
           mkdir -p "$name/include" "$name/lib"
-          cp crates/ds5-native-ffi/include/ds5_native.h "$name/include/"
+          cp crates/ds5-native-ffi/include/ds5_native.h bindings/cpp/include/ds5_native.hpp "$name/include/"
           cp LICENSE-MIT LICENSE-APACHE "$name/"
           case "${{ runner.os }}" in
             Linux)
@@ -122,6 +122,29 @@ jobs:
           path: |
             ds5native-*.zip
             ds5native-*.tar.gz
+          if-no-files-found: error
+      - name: Godot extension library
+        shell: bash
+        run: |
+          mkdir -p godot-libs
+          case "${{ runner.os }}" in
+            Linux)
+              cargo build --profile dist --locked -p ds5-native-godot
+              cp target/dist/libds5_native_godot.so godot-libs/libds5_native_godot.linux.x86_64.so ;;
+            Windows)
+              cargo build --profile dist --locked -p ds5-native-godot
+              cp target/dist/ds5_native_godot.dll godot-libs/ds5_native_godot.windows.x86_64.dll ;;
+            macOS)
+              for t in aarch64-apple-darwin x86_64-apple-darwin; do
+                cargo build --profile dist --locked -p ds5-native-godot --target "$t"
+              done
+              lipo -create -output godot-libs/libds5_native_godot.macos.dylib \
+                target/aarch64-apple-darwin/dist/libds5_native_godot.dylib target/x86_64-apple-darwin/dist/libds5_native_godot.dylib ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        with:
+          name: godot-${{ matrix.name }}
+          path: godot-libs/*
           if-no-files-found: error
 
   npm:
@@ -173,20 +196,40 @@ jobs:
         with:
           ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@1.100.0
-      - name: Check the tag matches the crate version
+      - name: Check the tag matches every package version
         run: |
+          test "v$(jq -r .version web/package.json)" = "$TAG"
+          test "v$(jq -r .version bindings/unity/com.iamkaf.ds5-native/package.json)" = "$TAG"
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "ds5-native") | .version')
           test "v$version" = "$TAG" || { echo "::error::tag $TAG does not match crate version $version"; exit 1; }
       - uses: actions/download-artifact@v8
         with:
-          pattern: "*"
+          pattern: diag-*
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ffi-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: godot-*
+          path: godot-libs
+          merge-multiple: true
+      - name: Unity and Godot packages
+        run: |
+          version="${TAG#v}"
+          mkdir -p unity-libs
+          for a in ds5native-*-x86_64-linux.tar.gz ds5native-*-universal-macos.tar.gz; do tar xzf "$a" -C unity-libs; done
+          (cd unity-libs && 7z x -y ../ds5native-*-x86_64-windows.zip > /dev/null)
+          bindings/unity/pack.sh --strict unity-libs "com.iamkaf.ds5-native-${version}.tgz"
+          bindings/godot/pack.sh godot-libs "ds5-native-godot-${TAG}.zip"
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag
-          gh release upload "$TAG" ds5-diag-*.zip ds5-diag-*.tar.gz ds5native-*.zip ds5native-*.tar.gz --clobber
+          gh release upload "$TAG" ds5-diag-*.zip ds5-diag-*.tar.gz ds5native-*.zip ds5native-*.tar.gz \
+            com.iamkaf.ds5-native-*.tgz ds5-native-godot-*.zip --clobber
       - name: Publish to crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

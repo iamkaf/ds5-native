@@ -177,7 +177,8 @@ typedef enum ds5_effect {
     DS5_EFFECT_HEARTBEAT = 14,     /* args: beats per minute. param 0: bpm */
     DS5_EFFECT_UI_TICK = 15,
     DS5_EFFECT_UI_CONFIRM = 16,
-    DS5_EFFECT_UI_ERROR = 17
+    DS5_EFFECT_UI_ERROR = 17,
+    DS5_EFFECT_OSCILLATOR = 18     /* args: wave (ds5_wave, not noise), Hz. param 0: Hz, param 1: level 0..1 */
 } ds5_effect;
 
 typedef enum ds5_surface {
@@ -267,6 +268,9 @@ int ds5_session_wants_tick(const ds5_session *s);
    nothing to send. `cap` must be at least DS5_MAX_REPORT (otherwise 0 is returned and
    ds5_last_error explains). Call after each tick and after output changes. */
 size_t ds5_session_poll(ds5_session *s, uint8_t *out, size_t cap);
+/* Copies the last haptics block rendered by ds5_session_tick (up to `cap` interleaved stereo
+   frames, 32 at most) for visualization; returns the frame count. */
+size_t ds5_session_last_block(const ds5_session *s, float *out, size_t cap);
 /* A front end for the session's haptics (free with ds5_haptics_free). */
 ds5_haptics *ds5_session_haptics(ds5_session *s);
 void ds5_session_set_lightbar(ds5_session *s, uint8_t r, uint8_t g, uint8_t b);
@@ -313,7 +317,8 @@ void ds5_controller_set_rumble(ds5_controller *c, uint8_t low, uint8_t high);
 ds5_status ds5_controller_set_trigger(ds5_controller *c, ds5_trigger which,
                                       const ds5_trigger_effect *effect);
 void ds5_controller_set_audio(ds5_controller *c, const ds5_audio_config *audio);
-/* The controller's haptics and speaker (free each with ds5_haptics_free). */
+/* The controller's haptics and speaker (free each with ds5_haptics_free). Never NULL for a
+   valid controller. */
 ds5_haptics *ds5_controller_haptics(ds5_controller *c);
 ds5_haptics *ds5_controller_speaker(ds5_controller *c);
 /* Microphone: mono 48 kHz floats. */

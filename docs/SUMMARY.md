@@ -11,6 +11,9 @@
 
 - [Rust](rust.md)
 - [C](c.md)
+- [C++](cpp.md)
+- [Unity](unity.md)
+- [Godot](godot.md)
 - [C#](csharp.md)
 - [Web (JavaScript)](web.md)
 
