@@ -1,0 +1,808 @@
+//! Ready-made effects: footsteps, rain, impacts, explosions, weapons and environments.
+//!
+//! Every function returns an ordinary [`Source`], so effects can be shaped further with
+//! [`SourceExt`] and played with [`Haptics::play`](super::Haptics::play). Continuous effects
+//! (rain, engine, wind, heartbeat, automatic fire) play until stopped and read live
+//! parameters from their voice; each documents which.
+//!
+//! Effects aim at the actuators' sweet spot: transients for contact, 30-80 Hz for weight,
+//! 150-300 Hz for texture.
+
+use super::synth::{self, NoiseColor};
+use super::{Envelope, Frame, RenderContext, Rng, Source, SourceExt, Status};
+use crate::protocol::TriggerEffect;
+
+/// Ground material for [`footstep`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Surface {
+    /// Hard and dry: a short, tight tap.
+    Concrete,
+    /// Hollow knock with a little body.
+    Wood,
+    /// Ringing clank.
+    Metal,
+    /// Soft brush with no sharp edge.
+    Grass,
+    /// Crunching stones.
+    Gravel,
+    /// Soft, fine grain.
+    Sand,
+    /// Compressing crunch.
+    Snow,
+    /// Splash.
+    Water,
+    /// Heavy, sucking squelch.
+    Mud,
+}
+
+/// Which foot lands, to alternate grips while walking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Foot {
+    /// Left foot, felt more in the left grip.
+    Left,
+    /// Right foot.
+    Right,
+}
+
+impl Foot {
+    fn pan(self) -> f32 {
+        match self {
+            Foot::Left => -0.35,
+            Foot::Right => 0.35,
+        }
+    }
+}
+
+fn noise_burst(cutoff: f32, attack: f32, decay: f32) -> impl Source + Clone {
+    synth::noise().lowpass(cutoff).envelope(Envelope::percussive(attack, decay))
+}
+
+/// A single footstep on `surface`. `weight` `0.0..=1.0` scales how heavy the step feels.
+pub fn footstep(surface: Surface, foot: Foot, weight: f32) -> Box<dyn Source> {
+    let w = weight.clamp(0.0, 1.0);
+    let s: Box<dyn Source> = match surface {
+        Surface::Concrete => synth::ping(140.0, 0.035)
+            .mix(noise_burst(900.0, 0.0, 0.015).gain(0.35))
+            .then(synth::ping(160.0, 0.025).gain(0.5).delay(0.04))
+            .boxed(),
+        Surface::Wood => synth::ping(95.0, 0.07)
+            .mix(synth::ping(190.0, 0.03).gain(0.3))
+            .mix(noise_burst(600.0, 0.0, 0.01).gain(0.2))
+            .boxed(),
+        Surface::Metal => synth::ping(230.0, 0.16)
+            .mix(synth::ping(410.0, 0.09).gain(0.35))
+            .mix(noise_burst(1500.0, 0.0, 0.01).gain(0.3))
+            .gain(0.8)
+            .boxed(),
+        Surface::Grass => synth::brown_noise()
+            .lowpass(300.0)
+            .envelope(Envelope::percussive(0.012, 0.11))
+            .gain(0.9)
+            .boxed(),
+        Surface::Gravel => grains(GrainSpec {
+            duration: 0.12,
+            rate: 260.0,
+            freq: (160.0, 340.0),
+            decay: (0.006, 0.016),
+            level: 0.55,
+            spread: 0.3,
+        })
+        .mix(synth::ping(70.0, 0.06).gain(0.4))
+        .boxed(),
+        Surface::Sand => grains(GrainSpec {
+            duration: 0.1,
+            rate: 200.0,
+            freq: (120.0, 220.0),
+            decay: (0.005, 0.012),
+            level: 0.3,
+            spread: 0.2,
+        })
+        .mix(
+            synth::brown_noise().lowpass(200.0).envelope(Envelope::percussive(0.01, 0.1)).gain(0.5),
+        )
+        .boxed(),
+        Surface::Snow => grains(GrainSpec {
+            duration: 0.16,
+            rate: 300.0,
+            freq: (180.0, 260.0),
+            decay: (0.004, 0.01),
+            level: 0.4,
+            spread: 0.2,
+        })
+        .mix(synth::sine(55.0).envelope(Envelope::percussive(0.03, 0.12)).gain(0.4))
+        .boxed(),
+        Surface::Water => synth::noise()
+            .lowpass(500.0)
+            .envelope(Envelope::percussive(0.004, 0.22))
+            .mix(synth::ping(60.0, 0.1).gain(0.5))
+            .boxed(),
+        Surface::Mud => synth::sweep(95.0, 40.0, 0.16)
+            .envelope(Envelope::percussive(0.02, 0.14))
+            .mix(
+                synth::brown_noise()
+                    .lowpass(150.0)
+                    .envelope(Envelope::percussive(0.03, 0.15))
+                    .gain(0.5),
+            )
+            .boxed(),
+    };
+    s.gain(0.35 + 0.65 * w).pan(foot.pan()).boxed()
+}
+
+/// Parameters for a cloud of tiny randomized clicks (gravel, rain, debris).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GrainSpec {
+    /// How long new grains are spawned, seconds (`f32::INFINITY` for continuous).
+    pub duration: f32,
+    /// Average grains per second.
+    pub rate: f32,
+    /// Grain frequency range, Hz.
+    pub freq: (f32, f32),
+    /// Grain decay range, seconds.
+    pub decay: (f32, f32),
+    /// Peak level of the loudest grain.
+    pub level: f32,
+    /// How far grains wander from the centre, `0.0` (both grips) to `1.0` (fully one side).
+    pub spread: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Grain {
+    phase: f32,
+    freq: f32,
+    k: f32,
+    t: f32,
+    end: f32,
+    amp: [f32; 2],
+}
+
+const MAX_GRAINS: usize = 24;
+
+/// A stochastic cloud of short decaying pings. See [`grains`].
+#[derive(Clone, Debug)]
+pub struct Grains {
+    spec: GrainSpec,
+    rng: Rng,
+    t: f32,
+    pool: [Option<Grain>; MAX_GRAINS],
+    /// Voice parameter that scales the grain rate when non-zero.
+    rate_param: Option<usize>,
+}
+
+/// A stochastic cloud of short decaying pings: gravel, rain, debris, crackle.
+pub fn grains(spec: GrainSpec) -> Grains {
+    Grains { spec, rng: Rng::from_entropy(), t: 0.0, pool: [None; MAX_GRAINS], rate_param: None }
+}
+
+impl Grains {
+    fn spawn(&mut self) {
+        let Some(slot) = self.pool.iter_mut().find(|g| g.is_none()) else {
+            return;
+        };
+        let s = &self.spec;
+        let decay = self.rng.range(s.decay.0, s.decay.1).max(1e-4);
+        let level = s.level * self.rng.range(0.25, 1.0);
+        let pan = self.rng.bipolar() * s.spread;
+        *slot = Some(Grain {
+            phase: self.rng.unit(),
+            freq: self.rng.range(s.freq.0, s.freq.1),
+            k: 6.9 / decay,
+            t: 0.0,
+            end: decay,
+            amp: [level * (1.0 - pan).min(1.0), level * (1.0 + pan).min(1.0)],
+        });
+    }
+}
+
+impl Source for Grains {
+    fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
+        let dt = ctx.dt();
+        let scale = self.rate_param.map_or(1.0, |i| ctx.params[i]).max(0.0);
+        let p = (self.spec.rate * scale * dt).min(1.0);
+        for f in out.iter_mut() {
+            if self.t < self.spec.duration && self.rng.unit() < p {
+                self.spawn();
+            }
+            let mut acc = [0.0f32; 2];
+            for slot in self.pool.iter_mut() {
+                if let Some(g) = slot {
+                    let v = (g.phase * std::f32::consts::TAU).sin() * (-g.k * g.t).exp();
+                    acc[0] += v * g.amp[0];
+                    acc[1] += v * g.amp[1];
+                    g.phase = (g.phase + g.freq * dt).fract();
+                    g.t += dt;
+                    if g.t >= g.end {
+                        *slot = None;
+                    }
+                }
+            }
+            *f = acc;
+            self.t += dt;
+        }
+        if self.t >= self.spec.duration && self.pool.iter().all(Option::is_none) {
+            Status::Finished(out.len())
+        } else {
+            Status::Playing
+        }
+    }
+}
+
+/// Continuous rain. `intensity` `0.0..=1.0` goes from a light drizzle to a downpour.
+///
+/// Parameter 0 scales the intensity live (`1.0` = as created), so weather can change without
+/// restarting the voice: `voice.set_param(0, 0.5)`. It starts at `1.0`.
+pub fn rain(intensity: f32) -> impl Source {
+    let i = intensity.clamp(0.0, 1.0);
+    let mut drops = grains(GrainSpec {
+        duration: f32::INFINITY,
+        rate: 30.0 + 420.0 * i * i,
+        freq: (170.0, 320.0),
+        decay: (0.006, 0.02),
+        level: 0.25 + 0.35 * i,
+        spread: 0.9,
+    });
+    drops.rate_param = Some(0);
+    let bed = synth::brown_noise().lowpass(90.0).gain(0.5 * i * i);
+    DefaultParams {
+        inner: drops.mix(bed.param_gain(0)),
+        defaults: [1.0, 0.0, 0.0, 0.0],
+        set: [true, false, false, false],
+    }
+}
+
+/// Gives voice parameters a default until the game sets them.
+///
+/// Parameters start at `0.0` in the mixer; effects that use them as multipliers would be
+/// silent. This wrapper substitutes `defaults` for parameters still at exactly zero.
+#[derive(Clone, Debug)]
+struct DefaultParams<S> {
+    inner: S,
+    defaults: [f32; 4],
+    set: [bool; 4],
+}
+
+impl<S: Source> Source for DefaultParams<S> {
+    fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
+        let mut c = *ctx;
+        for i in 0..4 {
+            if self.set[i] && c.params[i] == 0.0 {
+                c.params[i] = self.defaults[i];
+            } else if c.params[i] != 0.0 {
+                self.set[i] = false;
+            }
+        }
+        self.inner.render(out, &c)
+    }
+}
+
+/// A heavy body hitting the ground or a wall. `strength` `0.0..=1.0`.
+pub fn impact(strength: f32) -> impl Source {
+    let s = strength.clamp(0.0, 1.0);
+    synth::ping(55.0, 0.1 + 0.2 * s)
+        .mix(synth::ping(110.0, 0.05).gain(0.4))
+        .mix(noise_burst(1500.0, 0.0, 0.02).gain(0.5))
+        .gain(0.3 + 0.7 * s)
+}
+
+/// A light hit: a punch landing, a bullet hitting cover, a door knock.
+pub fn hit(strength: f32) -> impl Source {
+    let s = strength.clamp(0.0, 1.0);
+    synth::ping(180.0, 0.03).mix(noise_burst(2000.0, 0.0, 0.008).gain(0.6)).gain(0.3 + 0.7 * s)
+}
+
+/// An explosion: crack, a long sub-bass boom, then debris. About 2 s.
+///
+/// `strength` `0.0..=1.0` scales level and length. Spatialize the voice for distance and
+/// direction with [`Spatial`](super::spatial::Spatial).
+pub fn explosion(strength: f32) -> impl Source {
+    let s = strength.clamp(0.0, 1.0);
+    let len = 0.6 + 1.2 * s;
+    let crack = noise_burst(2500.0, 0.0, 0.05).gain(0.9);
+    let boom = synth::sine(38.0).mix(synth::sine(52.0).gain(0.5)).envelope(Envelope {
+        attack: 0.01,
+        hold: 0.08,
+        decay: len,
+        sustain_level: 0.0,
+        sustain: 0.0,
+        release: 0.0,
+    });
+    let rumble = synth::brown_noise()
+        .lowpass(120.0)
+        .envelope(Envelope {
+            attack: 0.02,
+            hold: 0.05,
+            decay: len * 1.2,
+            sustain_level: 0.0,
+            sustain: 0.0,
+            release: 0.0,
+        })
+        .gain(0.9);
+    let debris = grains(GrainSpec {
+        duration: len * 0.8,
+        rate: 40.0,
+        freq: (120.0, 300.0),
+        decay: (0.01, 0.04),
+        level: 0.35,
+        spread: 0.8,
+    })
+    .delay(0.15);
+    crack.mix(boom).mix(rumble).mix(debris).gain(0.4 + 0.6 * s)
+}
+
+/// Firearm character for [`gunshot`] and [`automatic_fire`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Gun {
+    /// Sharp, light recoil.
+    Pistol,
+    /// Solid kick with a punchy low end.
+    Rifle,
+    /// Big, wide shove.
+    Shotgun,
+    /// Light, quick rattle.
+    Smg,
+    /// Long, deep thump.
+    Sniper,
+}
+
+/// A single shot.
+pub fn gunshot(gun: Gun) -> Box<dyn Source> {
+    match gun {
+        Gun::Pistol => noise_burst(3000.0, 0.0, 0.012)
+            .mix(synth::ping(90.0, 0.08).gain(0.8))
+            .mix(synth::ping(220.0, 0.025).gain(0.4))
+            .boxed(),
+        Gun::Rifle => noise_burst(3000.0, 0.0, 0.02)
+            .mix(synth::ping(70.0, 0.12))
+            .mix(synth::ping(180.0, 0.04).gain(0.4))
+            .boxed(),
+        Gun::Shotgun => noise_burst(2000.0, 0.0, 0.05)
+            .mix(synth::ping(50.0, 0.25))
+            .mix(synth::sweep(120.0, 40.0, 0.2).envelope(Envelope::percussive(0.0, 0.2)).gain(0.5))
+            .boxed(),
+        Gun::Smg => noise_burst(3500.0, 0.0, 0.008).mix(synth::ping(120.0, 0.05).gain(0.7)).boxed(),
+        Gun::Sniper => noise_burst(2500.0, 0.0, 0.03)
+            .mix(synth::ping(45.0, 0.35))
+            .mix(synth::ping(150.0, 0.06).gain(0.4))
+            .boxed(),
+    }
+}
+
+/// Continuous automatic fire at `rounds_per_minute` until the voice is stopped.
+///
+/// Shots overlap when their tails are longer than the interval. Parameter 0, when non-zero,
+/// overrides the fire rate in rounds per minute (spin-up and overheating).
+pub fn automatic_fire(gun: Gun, rounds_per_minute: f32) -> impl Source {
+    Retrigger::new(move || gunshot(gun), 60.0 / rounds_per_minute.max(1.0), 0.04, Some(0))
+}
+
+/// A magazine change: release click, insert thunk, charging handle.
+pub fn reload() -> impl Source {
+    synth::ping(320.0, 0.015)
+        .mix(noise_burst(3000.0, 0.0, 0.004).gain(0.3))
+        .then(synth::ping(120.0, 0.05).mix(noise_burst(1500.0, 0.0, 0.01).gain(0.4)).delay(0.35))
+        .then(
+            synth::noise()
+                .lowpass(1200.0)
+                .envelope(Envelope::adsr(0.005, 0.0, 0.4, 0.06, 0.02))
+                .then(synth::ping(200.0, 0.04))
+                .delay(0.25),
+        )
+}
+
+/// The click of an empty chamber.
+pub fn dry_fire() -> impl Source {
+    synth::ping(380.0, 0.012).mix(noise_burst(4000.0, 0.0, 0.003).gain(0.3)).gain(0.7)
+}
+
+/// Re-plays a source built by `make` at a fixed interval, letting tails overlap.
+struct Retrigger<F> {
+    make: F,
+    interval: f32,
+    jitter: f32,
+    rate_param: Option<usize>,
+    next: f32,
+    rng: Rng,
+    slots: [Option<Box<dyn Source>>; 4],
+    scratch: [Frame; 64],
+}
+
+impl<F: FnMut() -> Box<dyn Source>> Retrigger<F> {
+    fn new(make: F, interval: f32, jitter: f32, rate_param: Option<usize>) -> Self {
+        Retrigger {
+            make,
+            interval,
+            jitter,
+            rate_param,
+            next: 0.0,
+            rng: Rng::from_entropy(),
+            slots: Default::default(),
+            scratch: [[0.0; 2]; 64],
+        }
+    }
+}
+
+impl<F: FnMut() -> Box<dyn Source> + Send + 'static> Source for Retrigger<F> {
+    fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
+        let dt = ctx.dt();
+        let interval = match self.rate_param.map(|i| ctx.params[i]) {
+            Some(rpm) if rpm > 0.0 => 60.0 / rpm,
+            _ => self.interval,
+        };
+        out.fill([0.0; 2]);
+        let mut pos = 0;
+        while pos < out.len() {
+            // Render up to the next trigger point.
+            let until = ((self.next / dt).ceil().max(0.0) as usize).min(out.len() - pos);
+            let span = if until == 0 { 1.min(out.len() - pos) } else { until };
+            if self.next <= 0.0 {
+                // Constructing a shot allocates; one per interval keeps this cheap.
+                if let Some(slot) = self.slots.iter_mut().find(|s| s.is_none()) {
+                    *slot = Some((self.make)());
+                }
+                self.next += interval * (1.0 + self.jitter * self.rng.bipolar());
+                continue;
+            }
+            for chunk_start in (pos..pos + span).step_by(64) {
+                let end = (chunk_start + 64).min(pos + span);
+                let n = end - chunk_start;
+                for slot in self.slots.iter_mut() {
+                    if let Some(src) = slot {
+                        let buf = &mut self.scratch[..n];
+                        let done = matches!(src.render(buf, ctx), Status::Finished(_));
+                        for (o, v) in out[chunk_start..end].iter_mut().zip(buf.iter()) {
+                            o[0] += v[0];
+                            o[1] += v[1];
+                        }
+                        if done {
+                            *slot = None;
+                        }
+                    }
+                }
+            }
+            self.next -= span as f32 * dt;
+            pos += span;
+        }
+        Status::Playing
+    }
+}
+
+/// An engine. `rpm` sets the firing rate of a four-cylinder engine (two pulses per revolution).
+///
+/// Parameter 0, when non-zero, overrides the rpm; parameter 1 sets the load `0.0..=1.0`, which
+/// adds roughness. Drive both every frame from the vehicle simulation.
+pub fn engine(rpm: f32) -> impl Source {
+    Engine { rpm, phase: 0.0, rng: Rng::from_entropy(), rough: 0.0 }
+}
+
+#[derive(Debug)]
+struct Engine {
+    rpm: f32,
+    phase: f32,
+    rng: Rng,
+    rough: f32,
+}
+
+impl Source for Engine {
+    fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
+        let rpm = if ctx.params[0] > 0.0 { ctx.params[0] } else { self.rpm };
+        let load = ctx.params[1].clamp(0.0, 1.0);
+        let freq = (rpm / 30.0).clamp(5.0, 400.0);
+        let inc = freq * ctx.dt();
+        let a = 1.0 - (-std::f32::consts::TAU * 30.0 * ctx.dt()).exp();
+        for f in out.iter_mut() {
+            // A pulse train with a soft edge, plus per-firing variation under load.
+            let pulse = (-(self.phase * 8.0)).exp() * 2.0 - 0.6;
+            self.rough += a * (self.rng.bipolar() - self.rough);
+            let v = (pulse * 0.5 + self.rough * load * 1.5) * (0.6 + 0.4 * load);
+            *f = [v, v];
+            self.phase += inc;
+            if self.phase >= 1.0 {
+                self.phase -= 1.0;
+            }
+        }
+        Status::Playing
+    }
+}
+
+/// A heartbeat ("lub-dub") at `bpm` beats per minute. Parameter 0, when non-zero, overrides
+/// the rate.
+pub fn heartbeat(bpm: f32) -> impl Source {
+    Retrigger::new(
+        || synth::ping(48.0, 0.14).then(synth::ping(42.0, 0.1).gain(0.6).delay(0.06)).boxed(),
+        60.0 / bpm.max(1.0),
+        0.0,
+        Some(0),
+    )
+}
+
+/// Wind with gusts. `strength` `0.0..=1.0`; parameter 0 scales it live (starts at `1.0`).
+pub fn wind(strength: f32) -> impl Source {
+    let s = strength.clamp(0.0, 1.0);
+    let body = synth::brown_noise()
+        .lowpass(70.0)
+        .tremolo(0.23, 0.6)
+        .tremolo(0.07, 0.5)
+        .gain(0.4 + 0.6 * s);
+    let flutter = synth::noise().lowpass(220.0).highpass(120.0).tremolo(0.5, 0.9).gain(0.15 * s);
+    DefaultParams {
+        inner: body.mix(flutter).param_gain(0),
+        defaults: [1.0, 0.0, 0.0, 0.0],
+        set: [true, false, false, false],
+    }
+}
+
+/// Rolling over a surface at `speed` metres per second: fine texture plus a bump at every
+/// expansion joint `spacing` metres apart. Parameter 0, when non-zero, overrides the speed.
+pub fn road(speed: f32, spacing: f32) -> impl Source {
+    Road {
+        speed,
+        spacing: spacing.max(0.1),
+        dist: 0.0,
+        bump: synth::ping(60.0, 0.05),
+        bumping: false,
+        texture: synth::seeded_noise(NoiseColor::White, 0xC0FFEE),
+        lp: [0.0; 2],
+    }
+}
+
+#[derive(Debug)]
+struct Road {
+    speed: f32,
+    spacing: f32,
+    dist: f32,
+    bump: synth::Ping,
+    bumping: bool,
+    texture: synth::Noise,
+    lp: [f32; 2],
+}
+
+impl Source for Road {
+    fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
+        let speed = if ctx.params[0] > 0.0 { ctx.params[0] } else { self.speed };
+        self.texture.render(out, ctx);
+        let cutoff = (40.0 + speed * 8.0).min(400.0);
+        let a = 1.0 - (-std::f32::consts::TAU * cutoff * ctx.dt()).exp();
+        let level = (speed / 30.0).clamp(0.0, 1.0) * 0.5;
+        let mut one = [[0.0f32; 2]; 1];
+        for f in out.iter_mut() {
+            for c in 0..2 {
+                self.lp[c] += a * (f[c] - self.lp[c]);
+                f[c] = self.lp[c] * level * 2.0;
+            }
+            self.dist += speed * ctx.dt();
+            if self.dist >= self.spacing {
+                self.dist -= self.spacing;
+                self.bump = synth::ping(60.0, 0.05);
+                self.bumping = true;
+            }
+            if self.bumping {
+                if let Status::Finished(_) = self.bump.render(&mut one, ctx) {
+                    self.bumping = false;
+                }
+                f[0] += one[0][0] * 0.7;
+                f[1] += one[0][1] * 0.7;
+            }
+        }
+        Status::Playing
+    }
+}
+
+/// Distant thunder: a slow swell of rumble with crackles, about 3 s.
+pub fn thunder() -> impl Source {
+    synth::brown_noise().lowpass(60.0).envelope(Envelope::adsr(0.4, 2.2, 0.0, 0.0, 0.0)).mix(
+        grains(GrainSpec {
+            duration: 1.2,
+            rate: 25.0,
+            freq: (60.0, 140.0),
+            decay: (0.03, 0.1),
+            level: 0.5,
+            spread: 0.6,
+        })
+        .delay(0.2),
+    )
+}
+
+/// Ground shaking: continuous heavy rumble with slow swells. Parameter 0 scales it live
+/// (starts at `1.0`).
+pub fn earthquake() -> impl Source {
+    DefaultParams {
+        inner: synth::brown_noise()
+            .lowpass(40.0)
+            .tremolo(0.4, 0.5)
+            .mix(synth::sine(18.0).gain(0.3))
+            .param_gain(0),
+        defaults: [1.0, 0.0, 0.0, 0.0],
+        set: [true, false, false, false],
+    }
+}
+
+/// A menu cursor tick.
+pub fn ui_tick() -> impl Source {
+    synth::ping(260.0, 0.01).gain(0.5)
+}
+
+/// A menu confirmation.
+pub fn ui_confirm() -> impl Source {
+    synth::ping(180.0, 0.03).then(synth::ping(240.0, 0.04).delay(0.03)).gain(0.6)
+}
+
+/// A denied or invalid action.
+pub fn ui_error() -> impl Source {
+    synth::square(70.0).lowpass(300.0).duration(0.06).repeat(2, 0.05).gain(0.5)
+}
+
+/// Adaptive trigger presets that pair with the weapon and vehicle effects.
+pub mod triggers {
+    use super::TriggerEffect;
+
+    /// A pistol: resistance that breaks with a click halfway down.
+    pub const fn pistol() -> TriggerEffect {
+        TriggerEffect::Weapon { start: 4, end: 6, strength: 6 }
+    }
+
+    /// A heavy single-shot rifle: stiffer and longer break.
+    pub const fn rifle() -> TriggerEffect {
+        TriggerEffect::Weapon { start: 3, end: 7, strength: 8 }
+    }
+
+    /// Automatic fire: the trigger buzzes at the fire rate once pulled past the first third.
+    pub fn automatic(rounds_per_minute: f32) -> TriggerEffect {
+        let hz = (rounds_per_minute / 60.0).clamp(1.0, 255.0) as u8;
+        TriggerEffect::Vibration { start: 3, amplitude: 6, frequency: hz }
+    }
+
+    /// A bow being drawn: rising tension that snaps back.
+    pub const fn bow() -> TriggerEffect {
+        TriggerEffect::Bow { start: 1, end: 6, strength: 8, snap: 8 }
+    }
+
+    /// A brake pedal: firm, increasing resistance. `force` `1..=8`.
+    pub fn brake(force: u8) -> TriggerEffect {
+        TriggerEffect::Slope {
+            start: 1,
+            end: 9,
+            start_strength: 1,
+            end_strength: force.clamp(1, 8),
+        }
+    }
+
+    /// An accelerator with a light spring.
+    pub const fn accelerator() -> TriggerEffect {
+        TriggerEffect::Feedback { start: 0, strength: 2 }
+    }
+
+    /// A jammed or locked trigger: full resistance from the start.
+    pub const fn jammed() -> TriggerEffect {
+        TriggerEffect::Feedback { start: 0, strength: 8 }
+    }
+
+    /// Wheels slipping: the trigger shudders.
+    pub const fn wheel_slip() -> TriggerEffect {
+        TriggerEffect::Machine {
+            start: 1,
+            end: 9,
+            amplitude_a: 2,
+            amplitude_b: 6,
+            frequency: 30,
+            period: 2,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::haptics::{render_offline, rms};
+
+    fn energy(s: impl Source, rate: u32, seconds: f32) -> (usize, f32) {
+        let out = render_offline(s, rate, seconds);
+        let r = rms(&out);
+        (out.len(), r[0].max(r[1]))
+    }
+
+    #[test]
+    fn one_shots_finish_and_are_felt() {
+        let surfaces = [
+            Surface::Concrete,
+            Surface::Wood,
+            Surface::Metal,
+            Surface::Grass,
+            Surface::Gravel,
+            Surface::Sand,
+            Surface::Snow,
+            Surface::Water,
+            Surface::Mud,
+        ];
+        for s in surfaces {
+            let (len, e) = energy(footstep(s, Foot::Left, 1.0), 3000, 5.0);
+            assert!(len < 3000, "{s:?} too long: {len}");
+            assert!(e > 0.02, "{s:?} too weak: {e}");
+        }
+        for (name, (len, e)) in [
+            ("impact", energy(impact(1.0), 3000, 5.0)),
+            ("hit", energy(hit(1.0), 3000, 5.0)),
+            ("explosion", energy(explosion(1.0), 3000, 10.0)),
+            ("reload", energy(reload(), 3000, 5.0)),
+            ("dry_fire", energy(dry_fire(), 3000, 5.0)),
+            ("thunder", energy(thunder(), 3000, 10.0)),
+            ("ui_tick", energy(ui_tick(), 3000, 5.0)),
+            ("ui_confirm", energy(ui_confirm(), 3000, 5.0)),
+            ("ui_error", energy(ui_error(), 3000, 5.0)),
+        ] {
+            assert!(len < 3000 * 5, "{name} never finished");
+            assert!(e > 0.01, "{name} too weak: {e}");
+        }
+        for gun in [Gun::Pistol, Gun::Rifle, Gun::Shotgun, Gun::Smg, Gun::Sniper] {
+            let (len, e) = energy(gunshot(gun), 3000, 5.0);
+            assert!(len < 3000 && e > 0.05, "{gun:?}");
+        }
+    }
+
+    #[test]
+    fn footsteps_follow_the_foot() {
+        let out = render_offline(footstep(Surface::Wood, Foot::Right, 1.0), 3000, 1.0);
+        let r = rms(&out);
+        assert!(r[1] > r[0] * 1.2, "{r:?}");
+    }
+
+    #[test]
+    fn continuous_effects_keep_going() {
+        for (name, s) in [
+            ("rain", rain(0.7).boxed()),
+            ("engine", engine(3000.0).boxed()),
+            ("heartbeat", heartbeat(80.0).boxed()),
+            ("wind", wind(0.8).boxed()),
+            ("road", road(20.0, 3.0).boxed()),
+            ("earthquake", earthquake().boxed()),
+            ("auto", automatic_fire(Gun::Smg, 900.0).boxed()),
+        ] {
+            let (len, e) = energy(s, 3000, 2.0);
+            assert_eq!(len, 6000, "{name} stopped");
+            assert!(e > 0.01, "{name} too weak: {e}");
+        }
+    }
+
+    #[test]
+    fn automatic_fire_rate() {
+        // 600 rpm = 10 shots per second; count onsets in 1 s.
+        let out = render_offline(
+            Retrigger::new(|| synth::constant(1.0).duration(0.01).boxed(), 0.1, 0.0, None),
+            1000,
+            1.0,
+        );
+        let onsets = out.windows(2).filter(|w| w[0][0] == 0.0 && w[1][0] > 0.0).count()
+            + usize::from(out[0][0] > 0.0);
+        assert_eq!(onsets, 10);
+    }
+
+    #[test]
+    fn rain_intensity_param() {
+        use crate::haptics::Haptics;
+        let (h, mut m) = Haptics::new();
+        let v = h.play(rain(1.0));
+        let mut buf = vec![[0.0; 2]; 3000];
+        m.render(&mut buf, 3000.0);
+        let loud = rms(&buf)[0];
+        v.set_param(0, 0.05);
+        m.render(&mut buf, 3000.0);
+        m.render(&mut buf, 3000.0);
+        let quiet = rms(&buf)[0];
+        assert!(quiet < loud * 0.5, "{quiet} vs {loud}");
+    }
+
+    #[test]
+    fn trigger_presets_encode() {
+        for t in [
+            triggers::pistol(),
+            triggers::rifle(),
+            triggers::automatic(600.0),
+            triggers::bow(),
+            triggers::brake(6),
+            triggers::accelerator(),
+            triggers::jammed(),
+            triggers::wheel_slip(),
+        ] {
+            t.encode().unwrap();
+        }
+    }
+}

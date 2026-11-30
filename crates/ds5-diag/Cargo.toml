@@ -1,0 +1,16 @@
+[package]
+name = "ds5-diag"
+description = "Hardware test, diagnostics and feature demos for ds5-native"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ds5-native = { path = "../ds5-native" }
