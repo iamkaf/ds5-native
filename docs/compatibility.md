@@ -57,6 +57,23 @@ around its mean in milli-g.
 
 The left and right figures differ because the accelerometer sits nearer the right grip.
 
+## In the browser
+
+The npm package drives the controller over WebHID with the same engine. Measured with the
+web demo's measurement in Chrome on Linux, controller on Bluetooth:
+
+| | Chrome (WebHID), Linux BT |
+| -- | -- |
+| Input rate | 765 reports/s |
+| Rest | 2.7 mg |
+| HD 60 Hz, gain 0.8 | 1119 mg |
+| Onset latency, median of 5 | 40 ms (39-41) |
+| Haptic blocks / late ticks / send errors | 441 / 0 / 0 |
+
+The extra 10 ms over native comes from the browser's timer and IPC. Over USB the browser
+cannot open the controller's audio channels, so haptics use rumble emulation there; Windows
+and macOS browsers are untested.
+
 ## Models
 
 | Model | Status |
