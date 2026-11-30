@@ -66,3 +66,64 @@ test("session builds Bluetooth reports", () => {
   x.ds5_session_free(s);
   x.ds5_dealloc(buf, 547);
 });
+
+test("a virtual controller renders haptics it can show", async () => {
+  const { VirtualDualSense } = await import("../src/index.js");
+  const pad = new VirtualDualSense(engine);
+  pad.haptics.tone({ freq: 60, attack: 0, hold: 0.2, decay: 0 });
+  await new Promise((r) => setTimeout(r, 60));
+  const block = pad.lastBlock();
+  assert.ok(block.some((s) => Math.abs(s) > 0.3));
+  pad.setTrigger("right", { mode: "weapon", start: 4, end: 6, strength: 6 });
+  assert.throws(() => pad.setTrigger("right", { mode: "weapon", start: 1, end: 6, strength: 6 }));
+  let fired = 0;
+  pad.addEventListener("input", () => fired++);
+  pad.setInput({ r2: 1 });
+  assert.equal(pad.input.r2, 1);
+  assert.equal(fired, 1);
+  await pad.close();
+});
+
+test("a WebHID controller sends every kind of output", async () => {
+  const { DualSense } = await import("../src/index.js");
+  const sent = [];
+  const device = {
+    opened: false,
+    productId: 0x0ce6,
+    collections: [{ outputReports: [{ reportId: 0x31 }, { reportId: 0x32 }] }],
+    async open() {
+      this.opened = true;
+    },
+    async close() {
+      this.opened = false;
+    },
+    async receiveFeatureReport() {
+      throw new Error("not supported");
+    },
+    async sendReport(id, data) {
+      sent.push(Uint8Array.of(id, ...data));
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const pad = await DualSense.open(engine, device);
+  try {
+    assert.equal(pad.transport, "bluetooth");
+    pad.setLightbar(1, 2, 3);
+    pad.setPlayerLeds(0b00100);
+    pad.setMuteLed("pulse");
+    pad.setRumble(0, 0);
+    pad.setTrigger("right", { mode: "weapon", start: 4, end: 6, strength: 6 });
+    pad.setTrigger("left", { mode: "off" });
+    await new Promise((r) => setTimeout(r, 30));
+    const reports = sent.filter((r) => r[0] === 0x31);
+    assert.ok(reports.length > 0);
+    // Right trigger block starts at byte 11 of the common payload (BT offset +2), mode 0x25 = weapon.
+    assert.ok(
+      reports.some((r) => r[13] === 0x25),
+      "weapon effect reached the controller",
+    );
+  } finally {
+    await pad.close();
+  }
+});

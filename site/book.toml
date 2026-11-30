@@ -16,6 +16,8 @@ edit-url-template = "https://github.com/iamkaf/ds5-native/edit/main/docs/{path}"
 default-theme = "light"
 preferred-dark-theme = "navy"
 no-section-label = true
+additional-css = ["theme/extra.css"]
+additional-js = ["theme/extra.js"]
 
 [output.html.search]
 enable = true

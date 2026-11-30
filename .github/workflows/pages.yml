@@ -61,6 +61,22 @@ jobs:
           npm run build:wasm
           npm run build:demo
           cp -r dist/demo ../target/site/demo
+      - name: Sitemap
+        run: |
+          # Every book page except the print view, the 404 page and introduction.html (index.html is
+          # the same page), plus the studio and the API reference.
+          base="https://iamkaf.github.io/ds5-native/"
+          {
+            echo '<?xml version="1.0" encoding="UTF-8"?>'
+            echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            echo "  <url><loc>${base}</loc></url>"
+            for f in $(cd target/site && ls *.html | grep -v -x -E '(index|introduction|print|404|toc)\.html' | sort); do
+              echo "  <url><loc>${base}${f}</loc></url>"
+            done
+            echo "  <url><loc>${base}demo/</loc></url>"
+            echo "  <url><loc>${base}api/ds5_native/</loc></url>"
+            echo '</urlset>'
+          } > target/site/sitemap.xml
       - uses: actions/upload-pages-artifact@v5
         with:
           path: target/site

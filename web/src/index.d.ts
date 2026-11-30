@@ -19,6 +19,7 @@ export declare const Effect: Readonly<{
   uiTick: 15;
   uiConfirm: 16;
   uiError: 17;
+  oscillator: 18;
 }>;
 export type EffectName = keyof typeof Effect;
 
@@ -113,7 +114,8 @@ export declare class Haptics {
    * Plays a library effect. Arguments by effect:
    * footstep [surface, foot (0 left, 1 right), weight 0..1]; impact/hit/explosion [strength];
    * gunshot [gun]; automaticFire [gun, rpm]; rain [intensity]; wind [strength];
-   * engine [rpm]; road [speed m/s, joint spacing m]; heartbeat [bpm].
+   * engine [rpm]; road [speed m/s, joint spacing m]; heartbeat [bpm];
+   * oscillator [wave, Hz] (param 0 Hz, param 1 level).
    */
   play(effect: EffectName | number, args?: number[]): Voice;
   tone(options?: ToneOptions): Voice;
@@ -210,6 +212,8 @@ export interface HIDDeviceLike {
 /** A DualSense over WebHID. Dispatches an "input" event for every input report. */
 export declare class DualSense extends EventTarget {
   private constructor();
+  /** WebHID filters for every supported controller, for `navigator.hid.requestDevice`. */
+  static readonly filters: { vendorId: number; productId: number }[];
   /** Shows the device picker; call from a user gesture. Resolves to null if cancelled. */
   static request(engine: Engine): Promise<DualSense | null>;
   /** Controllers this site may already access. */
@@ -221,6 +225,26 @@ export declare class DualSense extends EventTarget {
   readonly haptics: Haptics;
   readonly stats: Stats;
   readonly input: Input;
+  setLightbar(r: number, g: number, b: number): void;
+  setPlayerLeds(mask: number, instant?: boolean): void;
+  setMuteLed(mode: "off" | "on" | "pulse"): void;
+  setRumble(low: number, high: number): void;
+  setTrigger(which: "left" | "right", effect: TriggerEffect): void;
+  /** The haptics block last sent to the grips: 32 frames, interleaved left/right. */
+  lastBlock(out?: Float32Array): Float32Array;
+  close(): Promise<void>;
+}
+
+/** A stand-in controller with no hardware: same API, input set by the page. */
+export declare class VirtualDualSense extends EventTarget {
+  constructor(engine: Engine);
+  readonly transport: "virtual";
+  readonly haptics: Haptics;
+  readonly stats: Stats;
+  readonly input: Input;
+  /** Merges into the current input and dispatches "input". */
+  setInput(partial: Partial<Input>): void;
+  lastBlock(out?: Float32Array): Float32Array;
   setLightbar(r: number, g: number, b: number): void;
   setPlayerLeds(mask: number, instant?: boolean): void;
   setMuteLed(mode: "off" | "on" | "pulse"): void;

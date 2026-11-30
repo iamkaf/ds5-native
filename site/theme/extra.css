@@ -1,0 +1,18 @@
+/* Comfortable tap targets in the sidebar and toolbar (Lighthouse target-size). */
+.chapter li a {
+  display: inline-block;
+  padding-block: 4px;
+}
+
+.menu-bar .icon-button {
+  min-width: 32px;
+  min-height: 32px;
+}
+
+.right-buttons a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+}

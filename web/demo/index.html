@@ -3,287 +3,134 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ds5-native web demo</title>
+    <title>ds5-native Studio: DualSense haptics and adaptive triggers in your browser</title>
     <meta
       name="description"
-      content="Feel DualSense HD haptics, adaptive triggers and lights in your browser, powered by ds5-native compiled to WebAssembly."
+      content="Feel DualSense HD haptics and adaptive triggers in your browser. Connect a PS5 controller over WebHID and play footsteps, rain, firearms and more, driven by the open-source ds5-native library."
     />
+    <link rel="canonical" href="https://iamkaf.github.io/ds5-native/demo/" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#04060c" />
+    <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="assets/icon-180.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="ds5-native" />
+    <meta property="og:url" content="https://iamkaf.github.io/ds5-native/demo/" />
+    <meta property="og:title" content="ds5-native Studio: feel every detail" />
+    <meta
+      property="og:description"
+      content="DualSense HD haptics and adaptive triggers in your browser. Connect the controller and play."
+    />
+    <meta
+      property="og:image"
+      content="https://iamkaf.github.io/ds5-native/demo/assets/social.jpg"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="A DualSense controller on a dark stage, beside the words Feel every detail."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "ds5-native Studio",
+        "url": "https://iamkaf.github.io/ds5-native/demo/",
+        "description": "Feel DualSense HD haptics and adaptive triggers in your browser, driven by the open-source ds5-native library.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Windows, macOS, Linux, ChromeOS",
+        "browserRequirements": "Requires WebHID: Chrome or Edge on a computer",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "image": "https://iamkaf.github.io/ds5-native/demo/assets/social.jpg",
+        "isPartOf": {
+          "@type": "WebSite",
+          "name": "ds5-native",
+          "url": "https://iamkaf.github.io/ds5-native/"
+        }
+      }
+    </script>
+    <link rel="preload" href="vendor/inter/inter.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three/three.module.js",
+          "three/addons/": "./vendor/three/addons/"
+        }
+      }
+    </script>
   </head>
   <body>
-    <header class="top">
-      <div class="wrap">
-        <h1>ds5-native <span class="sub">web demo</span></h1>
-        <p class="lede">
-          HD haptics, adaptive triggers and lights for the Sony DualSense, running in your browser.
-          The engine is the
-          <a href="https://github.com/iamkaf/ds5-native">ds5-native</a> Rust library compiled to
-          WebAssembly; the browser talks to the controller over WebHID.
-        </p>
-        <nav class="links">
-          <a href="../">Documentation</a>
-          <a href="https://github.com/iamkaf/ds5-native">GitHub</a>
-          <a href="https://www.npmjs.com/package/ds5-native">npm</a>
-        </nav>
-      </div>
-    </header>
+    <canvas id="three" aria-hidden="true"></canvas>
+    <svg id="callouts" aria-hidden="true"></svg>
+    <div id="labels" aria-hidden="true"></div>
+    <div id="toasts" aria-live="polite"></div>
 
-    <main class="wrap">
-      <section class="panel connect" aria-labelledby="connect-h">
-        <h2 id="connect-h">Controller</h2>
-        <div class="row">
-          <button id="connect" class="primary" type="button">Connect a DualSense</button>
-          <span id="status" class="status" role="status">Not connected</span>
+    <div id="app" data-screen="welcome">
+      <header class="bar">
+        <a class="mark" href="../" title="ds5-native documentation">
+          ds5-native <span>Studio</span>
+        </a>
+        <div class="status" id="status"></div>
+      </header>
+
+      <section class="screen welcome" id="welcome" aria-labelledby="welcome-title">
+        <div class="welcome-copy">
+          <p class="kicker">DualSense, in your browser</p>
+          <h1 id="welcome-title">Feel every<br />detail.</h1>
+          <p class="lede">
+            Footsteps on gravel, rain on the grips, a trigger that breaks like a real one. Connect a
+            DualSense and pick it up: from here on, everything is played with the controller.
+          </p>
+          <div class="actions">
+            <button type="button" class="button primary" id="connect">Connect DualSense</button>
+            <button type="button" class="button" id="preview">Preview without one</button>
+          </div>
+          <p class="fine" id="support">
+            Chrome or Edge on a computer. Bluetooth gives full HD haptics; over USB they play as
+            rumble.
+          </p>
         </div>
-        <p id="support" class="note"></p>
-        <details class="note">
-          <summary>Requirements</summary>
-          <ul>
-            <li>
-              Chrome, Edge or another Chromium browser on a desktop. Firefox and Safari do not
-              support WebHID.
-            </li>
-            <li>
-              Bluetooth gives waveform HD haptics (about 30 ms latency). Over USB the browser cannot
-              reach the controller's audio channels, so haptics play through rumble emulation.
-            </li>
-            <li>Close Steam or anything else that takes over the controller.</li>
-            <li>
-              Linux: the browser needs access to <code>/dev/hidraw*</code>. Most desktops grant it;
-              otherwise install
-              <a href="https://github.com/iamkaf/ds5-native/blob/main/udev/70-ds5-native.rules"
-                >the udev rule</a
-              >.
-            </li>
-          </ul>
-        </details>
       </section>
 
-      <div class="grid" id="controls" aria-disabled="true">
-        <section class="panel" aria-labelledby="steps-h">
-          <h2 id="steps-h">Footsteps</h2>
-          <label
-            >Surface
-            <select id="surface">
-              <option value="0">Concrete</option>
-              <option value="1">Wood</option>
-              <option value="2">Metal</option>
-              <option value="3">Grass</option>
-              <option value="4" selected>Gravel</option>
-              <option value="5">Sand</option>
-              <option value="6">Snow</option>
-              <option value="7">Water</option>
-              <option value="8">Mud</option>
-            </select>
-          </label>
-          <div class="row">
-            <button type="button" data-step="0">Left foot</button>
-            <button type="button" data-step="1">Right foot</button>
-            <button type="button" id="walk" aria-pressed="false">Walk</button>
-          </div>
-        </section>
+      <section class="screen home" id="home" aria-label="Experiences" hidden>
+        <div class="shelf">
+          <div class="row" id="tiles" role="listbox" aria-label="Experiences"></div>
+        </div>
+        <div class="hero" aria-live="polite">
+          <p class="kicker" id="hero-kicker"></p>
+          <h2 id="hero-title"></h2>
+          <p class="lede" id="hero-text"></p>
+        </div>
+      </section>
 
-        <section class="panel" aria-labelledby="impacts-h">
-          <h2 id="impacts-h">Impacts</h2>
-          <div class="row">
-            <button type="button" data-effect="impact" data-args="1">Impact</button>
-            <button type="button" data-effect="hit" data-args="1">Hit</button>
-            <button type="button" data-effect="thunder">Thunder</button>
-          </div>
-          <label
-            >Explosion direction <output id="dir-out">0°</output>
-            <input id="dir" type="range" min="-90" max="90" value="0" step="5" />
-          </label>
-          <button type="button" id="explode">Explosion</button>
-        </section>
+      <section class="screen scene" id="scene" hidden aria-labelledby="scene-title">
+        <div class="scene-head">
+          <p class="kicker" id="scene-kicker"></p>
+          <h2 id="scene-title"></h2>
+          <p class="lede" id="scene-sub"></p>
+        </div>
+        <canvas class="viz" id="stage" aria-hidden="true"></canvas>
+        <div class="readout" id="readout" aria-live="polite"></div>
+        <div class="meter" aria-label="What the grips are playing">
+          <span>L</span><canvas id="meter"></canvas><span>R</span>
+        </div>
+      </section>
 
-        <section class="panel" aria-labelledby="weapons-h">
-          <h2 id="weapons-h">Weapons</h2>
-          <label
-            >Gun
-            <select id="gun">
-              <option value="0">Pistol</option>
-              <option value="1">Rifle</option>
-              <option value="2">Shotgun</option>
-              <option value="3">SMG</option>
-              <option value="4">Sniper</option>
-            </select>
-          </label>
-          <div class="row">
-            <button type="button" id="fire">Fire</button>
-            <button type="button" data-effect="reload">Reload</button>
-            <button type="button" data-effect="dryFire">Dry fire</button>
-          </div>
-          <label class="check"
-            ><input type="checkbox" id="r2fire" checked /> Fire with R2 (the trigger clicks as it
-            breaks)</label
-          >
-          <label class="check"><input type="checkbox" id="auto" /> Automatic</label>
-          <label
-            >Fire rate <output id="rpm-out">900</output> rpm
-            <input id="rpm" type="range" min="300" max="1500" value="900" step="50" />
-          </label>
-        </section>
-
-        <section class="panel" aria-labelledby="env-h">
-          <h2 id="env-h">Environment</h2>
-          <div class="loops">
-            <div class="loop">
-              <button type="button" data-loop="rain" aria-pressed="false">Rain</button>
-              <input
-                type="range"
-                data-param="rain"
-                min="0.05"
-                max="1"
-                step="0.05"
-                value="0.6"
-                aria-label="Rain intensity"
-              />
-            </div>
-            <div class="loop">
-              <button type="button" data-loop="wind" aria-pressed="false">Wind</button>
-              <input
-                type="range"
-                data-param="wind"
-                min="0.05"
-                max="1"
-                step="0.05"
-                value="0.7"
-                aria-label="Wind strength"
-              />
-            </div>
-            <div class="loop">
-              <button type="button" data-loop="engine" aria-pressed="false">Engine</button>
-              <input
-                type="range"
-                data-param="engine"
-                min="800"
-                max="7000"
-                step="100"
-                value="1500"
-                aria-label="Engine rpm"
-              />
-            </div>
-            <div class="loop">
-              <button type="button" data-loop="heartbeat" aria-pressed="false">Heartbeat</button>
-              <input
-                type="range"
-                data-param="heartbeat"
-                min="40"
-                max="160"
-                step="5"
-                value="70"
-                aria-label="Heart rate"
-              />
-            </div>
-            <div class="loop">
-              <button type="button" data-loop="earthquake" aria-pressed="false">Earthquake</button>
-            </div>
-          </div>
-        </section>
-
-        <section class="panel" aria-labelledby="tone-h">
-          <h2 id="tone-h">Tones</h2>
-          <p class="note">The actuators respond from about 30 to 300 Hz and peak near 60 Hz.</p>
-          <label
-            >Frequency <output id="freq-out">60</output> Hz
-            <input id="freq" type="range" min="20" max="400" value="60" step="5" />
-          </label>
-          <label
-            >Pan <output id="pan-out">0</output>
-            <input id="pan" type="range" min="-1" max="1" value="0" step="0.1" />
-          </label>
-          <div class="row">
-            <button type="button" id="tone">Pulse</button>
-            <button type="button" id="sweep">Sweep 30 → 300 Hz</button>
-          </div>
-          <div class="row">
-            <button type="button" data-effect="uiTick">UI tick</button>
-            <button type="button" data-effect="uiConfirm">Confirm</button>
-            <button type="button" data-effect="uiError">Error</button>
-          </div>
-        </section>
-
-        <section class="panel" aria-labelledby="trig-h">
-          <h2 id="trig-h">Adaptive triggers</h2>
-          <label
-            >L2
-            <select data-trigger="left"></select>
-          </label>
-          <label
-            >R2
-            <select data-trigger="right"></select>
-          </label>
-          <div class="bars">
-            <div class="bar"><span>L2</span><meter id="l2" min="0" max="1" value="0"></meter></div>
-            <div class="bar"><span>R2</span><meter id="r2" min="0" max="1" value="0"></meter></div>
-          </div>
-        </section>
-
-        <section class="panel" aria-labelledby="lights-h">
-          <h2 id="lights-h">Lights</h2>
-          <label>Lightbar <input id="color" type="color" value="#2f6feb" /></label>
-          <div class="row" role="group" aria-label="Player LEDs">
-            <button type="button" data-player="1">Player 1</button>
-            <button type="button" data-player="2">2</button>
-            <button type="button" data-player="3">3</button>
-            <button type="button" data-player="4">4</button>
-          </div>
-          <label
-            >Mute LED
-            <select id="mute">
-              <option value="off">Off</option>
-              <option value="on">On</option>
-              <option value="pulse">Pulse</option>
-            </select>
-          </label>
-        </section>
-
-        <section class="panel wide" aria-labelledby="input-h">
-          <h2 id="input-h">Input</h2>
-          <div class="input">
-            <div class="sticks">
-              <svg viewBox="-1.2 -1.2 2.4 2.4" class="stick" aria-label="Left stick">
-                <circle r="1" class="ring" />
-                <circle id="ls" r="0.18" class="dot" />
-              </svg>
-              <svg viewBox="-1.2 -1.2 2.4 2.4" class="stick" aria-label="Right stick">
-                <circle r="1" class="ring" />
-                <circle id="rs" r="0.18" class="dot" />
-              </svg>
-            </div>
-            <canvas id="touchpad" width="384" height="216" aria-label="Touchpad"></canvas>
-            <dl class="readout">
-              <dt>Buttons</dt>
-              <dd id="buttons">-</dd>
-              <dt>Gyro °/s</dt>
-              <dd id="gyro">-</dd>
-              <dt>Accel g</dt>
-              <dd id="accel">-</dd>
-              <dt>Battery</dt>
-              <dd id="battery">-</dd>
-            </dl>
-          </div>
-        </section>
-
-        <section class="panel wide" aria-labelledby="test-h">
-          <h2 id="test-h">Measure</h2>
-          <p class="note">
-            Put the controller on a table and keep it still. Its accelerometer then measures its own
-            actuators: vibration strength and the delay from the browser to motion.
-          </p>
-          <button type="button" id="measure">Run measurement</button>
-          <pre id="results" aria-live="polite"></pre>
-        </section>
-      </div>
-    </main>
-
-    <footer class="wrap foot">
-      <p>
-        ds5-native is MIT OR Apache-2.0. "PlayStation" and "DualSense" are trademarks of Sony
-        Interactive Entertainment Inc.; this project is not affiliated with Sony.
+      <footer class="legend" id="legend" aria-label="Controls" hidden></footer>
+      <p class="credit">
+        Controller model:
+        <a href="https://sketchfab.com/3d-models/ps5-controller-b7bb9c5102a04cb0b1966c6d02bad7d6"
+          >PS5 Controller</a
+        >
+        by <a href="https://sketchfab.com/taohidanimation">Taohid Animation</a>,
+        <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, modified. Not
+        affiliated with Sony.
       </p>
-    </footer>
-    <script type="module" src="demo.js"></script>
+    </div>
+    <script type="module" src="studio.js"></script>
   </body>
 </html>

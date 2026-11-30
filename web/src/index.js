@@ -29,6 +29,7 @@ export const Effect = Object.freeze({
   uiTick: 15,
   uiConfirm: 16,
   uiError: 17,
+  oscillator: 18,
 });
 
 export const Surface = Object.freeze({
@@ -302,17 +303,49 @@ function decodeInput(v, p) {
   };
 }
 
+function writeTrigger(engine, p, effect) {
+  const spec = TRIGGER_MODES[effect.mode];
+  if (!spec) throw new Error(`unknown trigger mode ${effect.mode}`);
+  const [mode, names] = spec;
+  const v = engine.view;
+  engine.memory.fill(0, p, p + 32);
+  v.setUint32(p, mode, true);
+  names.forEach((name, i) => v.setUint8(p + 4 + i, effect[name] ?? 0));
+  (effect.zones ?? []).slice(0, 10).forEach((z, i) => v.setUint8(p + 10 + i, z));
+}
+
+function readBlock(engine, session, out) {
+  const x = engine.x;
+  const p = x.ds5_alloc(256);
+  const n = x.ds5_session_last_block(session, p, 32);
+  out.set(new Float32Array(x.memory.buffer, p, n * 2));
+  out.fill(0, n * 2);
+  x.ds5_dealloc(p, 256);
+  return out;
+}
+
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("timed out")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 /** A DualSense connected over WebHID. */
 export class DualSense extends EventTarget {
+  /** WebHID filters matching every supported controller, for `navigator.hid.requestDevice`. */
+  static get filters() {
+    return PRODUCTS.map((productId) => ({ vendorId: VENDOR_SONY, productId }));
+  }
+
   /**
    * Shows the browser's device picker. Must be called from a user gesture (a click).
    * @param {Engine} engine
    */
   static async request(engine) {
     if (!("hid" in navigator)) throw new Error("WebHID is not available in this browser");
-    const devices = await navigator.hid.requestDevice({
-      filters: PRODUCTS.map((productId) => ({ vendorId: VENDOR_SONY, productId })),
-    });
+    const devices = await navigator.hid.requestDevice({ filters: DualSense.filters });
     return devices.length ? DualSense.open(engine, devices[0]) : null;
   }
 
@@ -360,7 +393,7 @@ export class DualSense extends EventTarget {
       [0x09, 20],
     ]) {
       try {
-        const dv = await this.device.receiveFeatureReport(id);
+        const dv = await withTimeout(this.device.receiveFeatureReport(id), 1000);
         let bytes = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
         if (bytes[0] !== id || bytes.length < size) bytes = Uint8Array.of(id, ...bytes);
         this.e.memory.set(bytes.subarray(0, 128), this.inBuf);
@@ -386,6 +419,14 @@ export class DualSense extends EventTarget {
       this.stats.inputReports++;
       this.dispatchEvent(new Event("input"));
     }
+  }
+
+  /**
+   * The haptics block (32 frames, about 10.7 ms) last sent to the grips, interleaved left/right,
+   * for visualizers. Silent when nothing plays.
+   */
+  lastBlock(out = new Float32Array(64)) {
+    return readBlock(this.e, this.session, out);
   }
 
   /** The latest input: sticks (-1..1), triggers (0..1), buttons (Button bits), motion, touch. */
@@ -469,17 +510,9 @@ export class DualSense extends EventTarget {
    * @param {{ mode: string, [k: string]: any }} effect e.g. { mode: "weapon", start: 4, end: 6, strength: 6 }
    */
   setTrigger(which, effect) {
-    const spec = TRIGGER_MODES[effect.mode];
-    if (!spec) throw new Error(`unknown trigger mode ${effect.mode}`);
-    const [mode, names] = spec;
-    const v = this.e.view;
-    const p = this.trigBuf;
-    this.e.memory.fill(0, p, p + 32);
-    v.setUint32(p, mode, true);
-    names.forEach((name, i) => v.setUint8(p + 4 + i, effect[name] ?? 0));
-    (effect.zones ?? []).slice(0, 10).forEach((z, i) => v.setUint8(p + 10 + i, z));
+    writeTrigger(this.e, this.trigBuf, effect);
     this.e.check(
-      this.e.x.ds5_session_set_trigger(this.session, which === "left" ? 0 : 1, p),
+      this.e.x.ds5_session_set_trigger(this.session, which === "left" ? 0 : 1, this.trigBuf),
       "set trigger",
     );
     this.#changed();
@@ -526,5 +559,115 @@ export class OfflineEngine {
   free() {
     this.e.x.ds5_haptics_free(this.haptics.ptr);
     this.e.x.ds5_engine_free(this.ptr);
+  }
+}
+
+const NEUTRAL_INPUT = Object.freeze({
+  leftStick: { x: 0, y: 0 },
+  rightStick: { x: 0, y: 0 },
+  l2: 0,
+  r2: 0,
+  full: true,
+  buttons: 0,
+  gyro: [0, 0, 0],
+  accel: [0, -1, 0],
+  accelRaw: [0, -8192, 0],
+  sensorTimestamp: 0,
+  touches: [
+    { active: false, id: 0, x: 0, y: 0 },
+    { active: false, id: 0, x: 0, y: 0 },
+  ],
+  battery: 100,
+  charging: "full",
+  headphones: false,
+  externalMic: false,
+  micMuted: false,
+});
+
+/**
+ * A stand-in controller with the same API as `DualSense` and no hardware: haptics run through
+ * the real engine and can be watched with `lastBlock()`, and input is whatever the page sets with
+ * `setInput()`. For prototyping, previews and tests.
+ */
+export class VirtualDualSense extends EventTarget {
+  /** @param {Engine} engine */
+  constructor(engine) {
+    super();
+    this.e = engine;
+    this.transport = "virtual";
+    this.session = engine.x.ds5_session_new(1);
+    this.haptics = new Haptics(engine, engine.x.ds5_session_haptics(this.session));
+    this.buf = engine.x.ds5_alloc(MAX_REPORT);
+    this.trigBuf = engine.x.ds5_alloc(32);
+    this.state = structuredClone(NEUTRAL_INPUT);
+    this.stats = { inputReports: 0, outputReports: 0, hapticBlocks: 0, lateTicks: 0, errors: 0 };
+    this.closed = false;
+    this.next = 0;
+    this.timer = setInterval(() => this.#pump(), 5);
+  }
+
+  #pump() {
+    const x = this.e.x;
+    const now = performance.now();
+    if (!this.next || now - this.next > TICK_MS * 4) this.next = now;
+    while (this.next <= now) {
+      x.ds5_session_tick(this.session);
+      for (;;) {
+        const n = x.ds5_session_poll(this.session, this.buf, MAX_REPORT);
+        if (n === 0) break;
+        if (this.e.memory[this.buf] === 0x32) this.stats.hapticBlocks++;
+        else this.stats.outputReports++;
+      }
+      this.next += TICK_MS;
+    }
+  }
+
+  /** Merges `partial` into the current input and dispatches an "input" event. */
+  setInput(partial) {
+    Object.assign(this.state, partial);
+    this.stats.inputReports++;
+    this.dispatchEvent(new Event("input"));
+  }
+
+  get input() {
+    return this.state;
+  }
+
+  lastBlock(out = new Float32Array(64)) {
+    return readBlock(this.e, this.session, out);
+  }
+
+  setLightbar(r, g, b) {
+    this.e.x.ds5_session_set_lightbar(this.session, r, g, b);
+  }
+
+  setPlayerLeds(mask, instant = false) {
+    this.e.x.ds5_session_set_player_leds(this.session, mask, instant ? 1 : 0);
+  }
+
+  setMuteLed(mode) {
+    this.e.x.ds5_session_set_mute_led(this.session, { off: 0, on: 1, pulse: 2 }[mode] ?? 0);
+  }
+
+  setRumble(low, high) {
+    this.e.x.ds5_session_set_rumble(this.session, low, high);
+  }
+
+  setTrigger(which, effect) {
+    writeTrigger(this.e, this.trigBuf, effect);
+    this.e.check(
+      this.e.x.ds5_session_set_trigger(this.session, which === "left" ? 0 : 1, this.trigBuf),
+      "set trigger",
+    );
+  }
+
+  async close() {
+    this.closed = true;
+    clearInterval(this.timer);
+    const x = this.e.x;
+    x.ds5_haptics_free(this.haptics.ptr);
+    x.ds5_session_free(this.session);
+    x.ds5_dealloc(this.buf, MAX_REPORT);
+    x.ds5_dealloc(this.trigBuf, 32);
   }
 }

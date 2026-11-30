@@ -1,6 +1,6 @@
 {
   "name": "ds5-native",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Sony DualSense HD haptics, adaptive triggers, lights and input in the browser over WebHID, powered by the ds5-native engine compiled to WebAssembly",
   "keywords": [
     "dualsense",
@@ -47,8 +47,11 @@
     "build:demo": "node scripts/build-demo.mjs"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "5.3.0",
+    "oxc-minify": "0.158.0",
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",
+    "three": "0.187.0",
     "typescript": "7.0.2"
   }
 }
