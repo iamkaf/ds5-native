@@ -215,17 +215,22 @@ pub struct Battery {
     pub state: ChargeState,
 }
 
-/// Raw adaptive trigger status reported by the controller (low nibble: effect state).
+/// Raw adaptive trigger status reported by the controller.
 ///
-/// For the feedback, weapon and vibration effects, `0` means the trigger is before the effect
-/// zone, `1` inside it, and `2` past it (weapon only). Other values are not documented and are
-/// kept for diagnostics.
+/// As mapped by others (not verified here): the low nibble is the trigger stop position and
+/// the high nibble the effect state, where for feedback `0` is unloaded and `1` loaded, for
+/// weapon `0` ready, `1` firing and `2` fired, and for vibration `0` idle and `1` vibrating.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TriggerStatus(pub u8);
 
 impl TriggerStatus {
-    /// Effect state nibble.
+    /// Effect state (high nibble).
     pub const fn state(self) -> u8 {
+        self.0 >> 4
+    }
+
+    /// Trigger stop position (low nibble).
+    pub const fn position(self) -> u8 {
         self.0 & 0x0F
     }
 }
@@ -501,7 +506,8 @@ mod tests {
         assert_eq!(s.touches[0], Touch { active: true, id: 3, x: 0x123, y: 0x2AB });
         assert!(!s.touches[1].active);
         assert_eq!(s.touches[1].id, 9);
-        assert_eq!(s.trigger_status[0].state(), 1);
+        assert_eq!(s.trigger_status[0].state(), 2);
+        assert_eq!(s.trigger_status[0].position(), 1);
         assert_eq!(s.battery, Battery { percent: 55, state: ChargeState::Charging });
         assert!(s.headphones && s.mic_muted && !s.external_mic);
     }

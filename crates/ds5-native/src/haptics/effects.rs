@@ -8,6 +8,7 @@
 //! Effects aim at the actuators' sweet spot: transients for contact, 30-80 Hz for weight,
 //! 150-300 Hz for texture.
 
+use super::combinators::{Enveloped, Filter, Gain};
 use super::synth::{self, NoiseColor};
 use super::{Envelope, Frame, RenderContext, Rng, Source, SourceExt, Status};
 use crate::protocol::TriggerEffect;
@@ -344,26 +345,67 @@ pub enum Gun {
     Sniper,
 }
 
+/// One shot: a noise crack, a body resonance and a second resonance, with per-gun values.
+///
+/// A concrete, cloneable type so automatic fire can re-trigger it without allocating.
+#[derive(Clone, Debug)]
+pub struct Shot {
+    crack: Gain<Enveloped<Filter<synth::Noise>>>,
+    body: Gain<synth::Ping>,
+    tail: Gain<synth::Ping>,
+    done: [bool; 3],
+    scratch: [Frame; 64],
+}
+
+impl Source for Shot {
+    fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
+        out.fill([0.0; 2]);
+        let mut end = 0;
+        for chunk_start in (0..out.len()).step_by(64) {
+            let n = (out.len() - chunk_start).min(64);
+            for (k, done) in self.done.iter_mut().enumerate() {
+                if *done {
+                    continue;
+                }
+                let buf = &mut self.scratch[..n];
+                let status = match k {
+                    0 => self.crack.render(buf, ctx),
+                    1 => self.body.render(buf, ctx),
+                    _ => self.tail.render(buf, ctx),
+                };
+                for (o, v) in out[chunk_start..chunk_start + n].iter_mut().zip(buf.iter()) {
+                    o[0] += v[0];
+                    o[1] += v[1];
+                }
+                match status {
+                    Status::Playing => end = end.max(chunk_start + n),
+                    Status::Finished(f) => {
+                        *done = true;
+                        end = end.max(chunk_start + f);
+                    }
+                }
+            }
+        }
+        if self.done.iter().all(|d| *d) { Status::Finished(end) } else { Status::Playing }
+    }
+}
+
 /// A single shot.
-pub fn gunshot(gun: Gun) -> Box<dyn Source> {
-    match gun {
-        Gun::Pistol => noise_burst(3000.0, 0.0, 0.012)
-            .mix(synth::ping(90.0, 0.08).gain(0.8))
-            .mix(synth::ping(220.0, 0.025).gain(0.4))
-            .boxed(),
-        Gun::Rifle => noise_burst(3000.0, 0.0, 0.02)
-            .mix(synth::ping(70.0, 0.12))
-            .mix(synth::ping(180.0, 0.04).gain(0.4))
-            .boxed(),
-        Gun::Shotgun => noise_burst(2000.0, 0.0, 0.05)
-            .mix(synth::ping(50.0, 0.25))
-            .mix(synth::sweep(120.0, 40.0, 0.2).envelope(Envelope::percussive(0.0, 0.2)).gain(0.5))
-            .boxed(),
-        Gun::Smg => noise_burst(3500.0, 0.0, 0.008).mix(synth::ping(120.0, 0.05).gain(0.7)).boxed(),
-        Gun::Sniper => noise_burst(2500.0, 0.0, 0.03)
-            .mix(synth::ping(45.0, 0.35))
-            .mix(synth::ping(150.0, 0.06).gain(0.4))
-            .boxed(),
+pub fn gunshot(gun: Gun) -> Shot {
+    // (crack cutoff, crack decay, crack gain), (body Hz, decay, gain), (tail Hz, decay, gain)
+    let ((cc, cd, cg), (bf, bd, bg), (tf, td, tg)) = match gun {
+        Gun::Pistol => ((3000.0, 0.012, 1.0), (90.0, 0.08, 0.8), (220.0, 0.025, 0.4)),
+        Gun::Rifle => ((3000.0, 0.02, 1.0), (70.0, 0.12, 1.0), (180.0, 0.04, 0.4)),
+        Gun::Shotgun => ((2000.0, 0.05, 1.0), (50.0, 0.25, 1.0), (80.0, 0.2, 0.5)),
+        Gun::Smg => ((3500.0, 0.008, 1.0), (120.0, 0.05, 0.7), (260.0, 0.02, 0.3)),
+        Gun::Sniper => ((2500.0, 0.03, 1.0), (45.0, 0.35, 1.0), (150.0, 0.06, 0.4)),
+    };
+    Shot {
+        crack: synth::noise().lowpass(cc).envelope(Envelope::percussive(0.0, cd)).gain(cg),
+        body: synth::ping(bf, bd).gain(bg),
+        tail: synth::ping(tf, td).gain(tg),
+        done: [false; 3],
+        scratch: [[0.0; 2]; 64],
     }
 }
 
@@ -372,7 +414,7 @@ pub fn gunshot(gun: Gun) -> Box<dyn Source> {
 /// Shots overlap when their tails are longer than the interval. Parameter 0, when non-zero,
 /// overrides the fire rate in rounds per minute (spin-up and overheating).
 pub fn automatic_fire(gun: Gun, rounds_per_minute: f32) -> impl Source {
-    Retrigger::new(move || gunshot(gun), 60.0 / rounds_per_minute.max(1.0), 0.04, Some(0))
+    Retrigger::new(gunshot(gun), 60.0 / rounds_per_minute.max(1.0), 0.04, Some(0))
 }
 
 /// A magazine change: release click, insert thunk, charging handle.
@@ -394,22 +436,26 @@ pub fn dry_fire() -> impl Source {
     synth::ping(380.0, 0.012).mix(noise_burst(4000.0, 0.0, 0.003).gain(0.3)).gain(0.7)
 }
 
-/// Re-plays a source built by `make` at a fixed interval, letting tails overlap.
-struct Retrigger<F> {
-    make: F,
+/// Re-plays a copy of `template` at a fixed interval, letting tails overlap. Copies come
+/// from cloning, so a template without heap data never allocates while playing.
+struct Retrigger<S> {
+    template: S,
     interval: f32,
     jitter: f32,
     rate_param: Option<usize>,
     next: f32,
     rng: Rng,
-    slots: [Option<Box<dyn Source>>; 4],
+    slots: [Option<S>; 4],
     scratch: [Frame; 64],
 }
 
-impl<F: FnMut() -> Box<dyn Source>> Retrigger<F> {
-    fn new(make: F, interval: f32, jitter: f32, rate_param: Option<usize>) -> Self {
+/// Shortest allowed retrigger interval, so absurd rates cannot stall the output thread.
+const MIN_INTERVAL: f32 = 0.005;
+
+impl<S: Source + Clone> Retrigger<S> {
+    fn new(template: S, interval: f32, jitter: f32, rate_param: Option<usize>) -> Self {
         Retrigger {
-            make,
+            template,
             interval,
             jitter,
             rate_param,
@@ -421,27 +467,26 @@ impl<F: FnMut() -> Box<dyn Source>> Retrigger<F> {
     }
 }
 
-impl<F: FnMut() -> Box<dyn Source> + Send + 'static> Source for Retrigger<F> {
+impl<S: Source + Clone> Source for Retrigger<S> {
     fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
         let dt = ctx.dt();
         let interval = match self.rate_param.map(|i| ctx.params[i]) {
-            Some(rpm) if rpm > 0.0 => 60.0 / rpm,
+            Some(rate) if rate > 0.0 => 60.0 / rate,
             _ => self.interval,
         };
+        let interval = if interval.is_finite() { interval.max(MIN_INTERVAL) } else { MIN_INTERVAL };
         out.fill([0.0; 2]);
         let mut pos = 0;
         while pos < out.len() {
-            // Render up to the next trigger point.
-            let until = ((self.next / dt).ceil().max(0.0) as usize).min(out.len() - pos);
-            let span = if until == 0 { 1.min(out.len() - pos) } else { until };
             if self.next <= 0.0 {
-                // Constructing a shot allocates; one per interval keeps this cheap.
                 if let Some(slot) = self.slots.iter_mut().find(|s| s.is_none()) {
-                    *slot = Some((self.make)());
+                    *slot = Some(self.template.clone());
                 }
                 self.next += interval * (1.0 + self.jitter * self.rng.bipolar());
-                continue;
+                // Never let a catch-up loop run away.
+                self.next = self.next.max(dt);
             }
+            let span = ((self.next / dt).ceil() as usize).clamp(1, out.len() - pos);
             for chunk_start in (pos..pos + span).step_by(64) {
                 let end = (chunk_start + 64).min(pos + span);
                 let n = end - chunk_start;
@@ -508,7 +553,7 @@ impl Source for Engine {
 /// the rate.
 pub fn heartbeat(bpm: f32) -> impl Source {
     Retrigger::new(
-        || synth::ping(48.0, 0.14).then(synth::ping(42.0, 0.1).gain(0.6).delay(0.06)).boxed(),
+        synth::ping(48.0, 0.14).then(synth::ping(42.0, 0.1).gain(0.6).delay(0.06)),
         60.0 / bpm.max(1.0),
         0.0,
         Some(0),
@@ -734,6 +779,7 @@ mod tests {
         }
         for gun in [Gun::Pistol, Gun::Rifle, Gun::Shotgun, Gun::Smg, Gun::Sniper] {
             let (len, e) = energy(gunshot(gun), 3000, 5.0);
+            assert!(len > 30, "{gun:?} too short");
             assert!(len < 3000 && e > 0.05, "{gun:?}");
         }
     }
@@ -766,13 +812,25 @@ mod tests {
     fn automatic_fire_rate() {
         // 600 rpm = 10 shots per second; count onsets in 1 s.
         let out = render_offline(
-            Retrigger::new(|| synth::constant(1.0).duration(0.01).boxed(), 0.1, 0.0, None),
+            Retrigger::new(synth::constant(1.0).duration(0.01), 0.1, 0.0, None),
             1000,
             1.0,
         );
         let onsets = out.windows(2).filter(|w| w[0][0] == 0.0 && w[1][0] > 0.0).count()
             + usize::from(out[0][0] > 0.0);
         assert_eq!(onsets, 10);
+    }
+
+    #[test]
+    fn absurd_fire_rates_do_not_stall() {
+        let (h, mut m) = crate::haptics::Haptics::new();
+        let v = h.play(automatic_fire(Gun::Smg, f32::INFINITY));
+        let mut buf = vec![[0.0; 2]; 3000];
+        m.render(&mut buf, 3000.0);
+        v.set_param(0, 1e30);
+        m.render(&mut buf, 3000.0);
+        v.set_param(0, f32::NAN);
+        m.render(&mut buf, 3000.0);
     }
 
     #[test]

@@ -17,6 +17,9 @@ pub const REPORT_ID_USB: u8 = 0x02;
 pub const REPORT_ID_BT: u8 = 0x31;
 /// Size of the USB output report, including the report ID.
 pub const USB_SIZE: usize = 48;
+/// Size of the DualSense Edge USB output report: the common block plus a 16-byte extension,
+/// sent as zeros.
+pub const USB_EDGE_SIZE: usize = 64;
 /// Size of the Bluetooth output report, including the report ID and CRC.
 pub const BT_SIZE: usize = 78;
 /// Size of the block shared by USB and Bluetooth output reports.
@@ -374,6 +377,14 @@ impl OutputState {
 /// Wraps a common block into a USB output report.
 pub fn usb_report(common: &[u8; COMMON_SIZE]) -> [u8; USB_SIZE] {
     let mut r = [0u8; USB_SIZE];
+    r[0] = REPORT_ID_USB;
+    r[1..1 + COMMON_SIZE].copy_from_slice(common);
+    r
+}
+
+/// Wraps a common block into a DualSense Edge USB output report (extension left at zero).
+pub fn usb_report_edge(common: &[u8; COMMON_SIZE]) -> [u8; USB_EDGE_SIZE] {
+    let mut r = [0u8; USB_EDGE_SIZE];
     r[0] = REPORT_ID_USB;
     r[1..1 + COMMON_SIZE].copy_from_slice(common);
     r

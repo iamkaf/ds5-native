@@ -53,13 +53,14 @@ impl Clip {
         while pos + 8 <= bytes.len() {
             let id = &bytes[pos..pos + 4];
             let len = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
-            let body = bytes.get(pos + 8..pos + 8 + len).ok_or(err("truncated chunk"))?;
+            let end = (pos + 8).checked_add(len).ok_or(err("truncated chunk"))?;
+            let body = bytes.get(pos + 8..end).ok_or(err("truncated chunk"))?;
             match id {
                 b"fmt " => fmt = Some(body),
                 b"data" => data = Some(body),
                 _ => {}
             }
-            pos += 8 + len + (len & 1);
+            pos = end + (len & 1);
         }
         let fmt = fmt.ok_or(err("missing fmt chunk"))?;
         let data = data.ok_or(err("missing data chunk"))?;
@@ -76,6 +77,9 @@ impl Clip {
         }
         if channels == 0 || rate == 0 {
             return Err(err("zero channels or rate"));
+        }
+        if !matches!((format, bits), (1, 8) | (1, 16) | (1, 24) | (1, 32) | (3, 32)) {
+            return Err(err("unsupported sample format"));
         }
         let bytes_per = (bits as usize).div_ceil(8);
         let sample = |b: &[u8]| -> Option<f32> {
@@ -229,6 +233,7 @@ mod tests {
     fn rejects_bad_files() {
         assert!(Clip::from_wav(b"nope").is_err());
         assert!(Clip::from_wav(&wav(2, 1, 16, 8000, &[0, 0])).is_err());
+        assert!(Clip::from_wav(&wav(1, 1, 0, 8000, &[0, 0])).is_err());
     }
 
     #[test]

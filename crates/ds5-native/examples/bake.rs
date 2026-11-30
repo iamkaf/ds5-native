@@ -41,7 +41,7 @@ fn main() -> std::io::Result<()> {
         ("footstep-snow", effects::footstep(Surface::Snow, Foot::Right, 1.0), 1.0),
         ("impact", effects::impact(1.0).boxed(), 1.0),
         ("explosion", effects::explosion(1.0).boxed(), 3.0),
-        ("gunshot-rifle", effects::gunshot(Gun::Rifle), 1.0),
+        ("gunshot-rifle", effects::gunshot(Gun::Rifle).boxed(), 1.0),
         ("automatic-fire", effects::automatic_fire(Gun::Smg, 900.0).boxed(), 1.5),
         ("reload", effects::reload().boxed(), 1.5),
         ("rain", effects::rain(0.6).boxed(), 3.0),

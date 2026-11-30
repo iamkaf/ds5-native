@@ -59,9 +59,13 @@ pub(crate) fn bluetooth_status() -> AudioStatus {
 }
 
 /// Routing to use when the game plays speaker audio without configuring audio itself.
-pub(crate) fn auto_routing(headphones: bool) -> AudioConfig {
+///
+/// `mic_muted` carries over the controller's current mute state, so playing a sound never
+/// unmutes the player's microphone.
+pub(crate) fn auto_routing(headphones: bool, mic_muted: bool) -> AudioConfig {
     AudioConfig {
         output: if headphones { AudioOutput::Headphones } else { AudioOutput::Speaker },
+        mic_muted,
         ..AudioConfig::default()
     }
 }
@@ -84,8 +88,8 @@ impl std::fmt::Debug for Speaker {
 }
 
 impl Speaker {
-    pub(crate) fn new() -> Speaker {
-        let (front, mixer) = Haptics::new();
+    pub(crate) fn new(notify: Arc<crate::util::Notify>) -> Speaker {
+        let (front, mixer) = Haptics::with_notify(notify);
         Speaker {
             front,
             mixer: Arc::new(Mutex::new(Some(mixer))),
@@ -197,8 +201,9 @@ impl MicBuffer {
 
     /// Stops capturing and discards buffered samples.
     pub fn stop(&self) {
+        let mut b = lock(&self.buf);
         self.enabled.store(false, Ordering::Release);
-        lock(&self.buf).clear();
+        b.clear();
     }
 
     /// Whether capture is on.
@@ -231,10 +236,11 @@ impl MicBuffer {
     }
 
     pub(crate) fn push(&self, samples: impl IntoIterator<Item = f32>) {
+        // Checked under the buffer lock so nothing lands after `stop` has cleared it.
+        let mut b = lock(&self.buf);
         if !self.is_capturing() {
             return;
         }
-        let mut b = lock(&self.buf);
         for s in samples {
             if b.len() == MIC_CAPACITY {
                 b.pop_front();
@@ -262,29 +268,51 @@ impl MicBuffer {
 /// Mixer storage shared between a controller and whichever thread renders it.
 pub(crate) type MixerSlot = Arc<Mutex<Option<Mixer>>>;
 
+/// A mixer checked out of its slot. It goes back when the lease is dropped, also when the
+/// rendering thread unwinds from a panic in a user's `Source`.
+pub(crate) struct MixerLease {
+    slot: MixerSlot,
+    mixer: Option<Mixer>,
+}
+
+impl MixerLease {
+    pub(crate) fn take(slot: &MixerSlot) -> MixerLease {
+        MixerLease { slot: slot.clone(), mixer: lock(slot).take() }
+    }
+
+    pub(crate) fn get(&mut self) -> Option<&mut Mixer> {
+        self.mixer.as_mut()
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.mixer.as_ref().is_some_and(Mixer::is_active)
+    }
+}
+
+impl Drop for MixerLease {
+    fn drop(&mut self) {
+        if let Some(m) = self.mixer.take() {
+            *lock(&self.slot) = Some(m);
+        }
+    }
+}
+
 /// A platform playback stream for the 4-channel USB device.
-pub(crate) trait Playback: Send {
-    /// Renders and writes about one period, blocking until the device accepts it.
+pub(crate) trait Playback {
+    /// Renders and writes about one period, blocking for at most about 100 ms.
     fn run_block(&mut self, renderer: &mut UsbRenderer) -> io::Result<()>;
 }
 
 /// A platform capture stream for the USB microphone.
-pub(crate) trait Capture: Send {
-    /// Blocks for about one period and appends mono samples to `out`.
+pub(crate) trait Capture {
+    /// Blocks for at most about 100 ms and appends mono samples to `out`.
     fn read(&mut self, out: &mut Vec<f32>) -> io::Result<()>;
-}
-
-/// The opened platform streams.
-pub(crate) struct UsbDevice {
-    pub(crate) playback: Box<dyn Playback>,
-    pub(crate) capture: Option<Box<dyn Capture>>,
-    pub(crate) name: String,
-    pub(crate) capture_error: Option<String>,
 }
 
 /// The USB audio interface of a wired controller.
 pub(crate) struct UsbAudio {
     stop: Arc<AtomicBool>,
+    failed: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     status: AudioStatus,
 }
@@ -306,8 +334,8 @@ impl Drop for UsbAudio {
 
 /// Mixes one block for the 4-channel USB stream: speaker in channels 1-2, haptics in 3-4.
 pub(crate) struct UsbRenderer {
-    haptics: Option<Mixer>,
-    speaker: Option<Mixer>,
+    haptics: MixerLease,
+    speaker: MixerLease,
     hbuf: Vec<Frame>,
     sbuf: Vec<Frame>,
 }
@@ -324,13 +352,13 @@ impl UsbRenderer {
         while done < frames {
             let n = (frames - done).min(self.hbuf.len());
             let (h, s) = (&mut self.hbuf[..n], &mut self.sbuf[..n]);
-            match &mut self.haptics {
+            match self.haptics.get() {
                 Some(m) => {
                     m.render(h, rate);
                 }
                 None => h.fill([0.0; 2]),
             }
-            match &mut self.speaker {
+            match self.speaker.get() {
                 Some(m) => {
                     m.render(s, rate);
                 }
@@ -345,42 +373,79 @@ impl UsbRenderer {
 }
 
 #[cfg(target_os = "linux")]
-use alsa::open as open_platform;
+use alsa::{open_capture, open_playback};
 #[cfg(windows)]
-use wasapi::open as open_platform;
+use wasapi::{open_capture, open_playback};
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn open_platform(_device: &DeviceInfo) -> io::Result<UsbDevice> {
+fn open_playback(_device: &DeviceInfo) -> io::Result<(Box<dyn Playback>, String)> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "USB audio is not implemented on this platform"))
 }
 
+#[cfg(not(any(target_os = "linux", windows)))]
+fn open_capture(_device: &DeviceInfo) -> io::Result<Box<dyn Capture>> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "USB audio is not implemented on this platform"))
+}
+
+/// Spawns a worker that opens its stream itself (WASAPI objects must stay on the thread that
+/// created them) and reports whether that worked.
+fn spawn_worker<T: 'static>(
+    name: &str,
+    open: impl FnOnce() -> io::Result<T> + Send + 'static,
+    run: impl FnOnce(T) + Send + 'static,
+) -> io::Result<JoinHandle<()>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = std::thread::Builder::new().name(name.into()).spawn(move || match open() {
+        Ok(stream) => {
+            let _ = tx.send(Ok(()));
+            run(stream);
+        }
+        Err(e) => {
+            let _ = tx.send(Err(e));
+        }
+    })?;
+    match rx.recv_timeout(std::time::Duration::from_secs(3)) {
+        Ok(Ok(())) => Ok(handle),
+        Ok(Err(e)) => {
+            let _ = handle.join();
+            Err(e)
+        }
+        Err(_) => {
+            Err(io::Error::new(io::ErrorKind::TimedOut, "opening the audio device timed out"))
+        }
+    }
+}
+
 impl UsbAudio {
-    /// Opens the audio device belonging to `device` and starts streaming. Takes the haptics and
-    /// speaker mixers for as long as it runs and puts them back when stopped.
+    /// Opens the audio device belonging to `device` and starts streaming. The playback worker
+    /// leases the haptics and speaker mixers while it runs.
     pub(crate) fn start(
         device: &DeviceInfo,
         haptics: &MixerSlot,
         speaker: &Speaker,
         mic: &Arc<MicBuffer>,
+        notify: &Arc<crate::util::Notify>,
     ) -> io::Result<UsbAudio> {
-        let dev = open_platform(device)?;
         let stop = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(AtomicBool::new(false));
+        let name = Arc::new(Mutex::new(String::new()));
         let mut threads = Vec::new();
-        let status = AudioStatus {
-            speaker: true,
-            microphone: dev.capture.is_some(),
-            device: Some(dev.name.clone()),
-            error: dev.capture_error.clone(),
-        };
-        let mut playback = dev.playback;
         {
-            let stop = stop.clone();
+            let dev = device.clone();
+            let (stop, failed, notify, name) =
+                (stop.clone(), failed.clone(), notify.clone(), name.clone());
             let (hslot, sslot) = (haptics.clone(), speaker.mixer.clone());
-            threads.push(std::thread::Builder::new().name("ds5-usb-audio".into()).spawn(
+            threads.push(spawn_worker(
+                "ds5-usb-audio",
                 move || {
+                    let (p, n) = open_playback(&dev)?;
+                    *lock(&name) = n;
+                    Ok(p)
+                },
+                move |mut playback| {
                     let mut r = UsbRenderer {
-                        haptics: lock(&hslot).take(),
-                        speaker: lock(&sslot).take(),
+                        haptics: MixerLease::take(&hslot),
+                        speaker: MixerLease::take(&sslot),
                         hbuf: vec![[0.0; 2]; 1024],
                         sbuf: vec![[0.0; 2]; 1024],
                     };
@@ -398,32 +463,54 @@ impl UsbAudio {
                         }
                     }
                     drop(playback);
-                    *lock(&hslot) = r.haptics.take();
-                    *lock(&sslot) = r.speaker.take();
-                },
-            )?);
-        }
-        if let Some(mut capture) = dev.capture {
-            let stop = stop.clone();
-            let mic = mic.clone();
-            threads.push(std::thread::Builder::new().name("ds5-usb-mic".into()).spawn(
-                move || {
-                    let mut buf = Vec::with_capacity(4096);
-                    while !stop.load(Ordering::Acquire) {
-                        buf.clear();
-                        if capture.read(&mut buf).is_err() {
-                            std::thread::sleep(std::time::Duration::from_millis(10));
-                            continue;
-                        }
-                        mic.push(buf.iter().copied());
+                    drop(r);
+                    if !stop.load(Ordering::Acquire) {
+                        // The device stopped working; let the controller fall back.
+                        failed.store(true, Ordering::Release);
+                        notify.notify();
                     }
                 },
             )?);
         }
-        Ok(UsbAudio { stop, threads, status })
+        let dev = device.clone();
+        let (stop_c, mic) = (stop.clone(), mic.clone());
+        let capture = spawn_worker(
+            "ds5-usb-mic",
+            move || open_capture(&dev),
+            move |mut capture| {
+                let mut buf = Vec::with_capacity(4096);
+                while !stop_c.load(Ordering::Acquire) {
+                    buf.clear();
+                    if capture.read(&mut buf).is_err() {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        continue;
+                    }
+                    mic.push(buf.iter().copied());
+                }
+            },
+        );
+        let (microphone, error) = match capture {
+            Ok(t) => {
+                threads.push(t);
+                (true, None)
+            }
+            Err(e) => (false, Some(format!("microphone: {e}"))),
+        };
+        let device = Some(lock(&name).clone());
+        Ok(UsbAudio {
+            stop,
+            failed,
+            threads,
+            status: AudioStatus { speaker: true, microphone, device, error },
+        })
     }
 
     pub(crate) fn status(&self) -> AudioStatus {
         self.status.clone()
+    }
+
+    /// Set once playback stops on its own because the device failed.
+    pub(crate) fn failed_flag(&self) -> Arc<AtomicBool> {
+        self.failed.clone()
     }
 }

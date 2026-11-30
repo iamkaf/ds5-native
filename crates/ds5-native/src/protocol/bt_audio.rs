@@ -88,17 +88,20 @@ pub fn quantize(sample: f32) -> i8 {
 /// Builds report `0x32`: one block of 32 stereo haptics frames.
 ///
 /// `frames` are `[left, right]` pairs already quantized. `seq` is the shared 4-bit output
-/// sequence and `counter` the stream's own block counter; both wrap.
+/// sequence and `counter` the stream's own block counter; both wrap. Setting `mic` asks the
+/// controller to stream microphone audio back in input reports.
 pub fn haptics_report(
     frames: &[[i8; 2]; FRAMES_PER_BLOCK],
     seq: u8,
     counter: u8,
     depth: BufferDepth,
+    mic: bool,
 ) -> [u8; HAPTICS_REPORT_SIZE] {
     let mut r = [0u8; HAPTICS_REPORT_SIZE];
     r[0] = HAPTICS_REPORT_ID;
     r[1] = (seq & 0x0F) << 4;
-    r[2..11].copy_from_slice(&[0x91, 0x07, 0xFE, 0, 0, 0, 0, depth.byte(), counter]);
+    let mask = if mic { 0xFF } else { 0xFE };
+    r[2..11].copy_from_slice(&[0x91, 0x07, mask, 0, 0, 0, 0, depth.byte(), counter]);
     r[11] = 0x92;
     r[12] = (FRAMES_PER_BLOCK * 2) as u8;
     for (i, [l, rr]) in frames.iter().enumerate() {
@@ -184,7 +187,7 @@ mod tests {
 
     #[test]
     fn silent_block_known_vector() {
-        let r = haptics_report(&[[0; 2]; FRAMES_PER_BLOCK], 0, 0, BufferDepth::Raw(0xFF));
+        let r = haptics_report(&[[0; 2]; FRAMES_PER_BLOCK], 0, 0, BufferDepth::Raw(0xFF), false);
         assert_eq!(&r[..13], &[0x32, 0, 0x91, 7, 0xFE, 0, 0, 0, 0, 0xFF, 0, 0x92, 0x40]);
         assert!(r[13..138].iter().all(|&b| b == 0));
         assert_eq!(&r[138..], &[0x96, 0x0C, 0xE2, 0x26]);
@@ -195,7 +198,8 @@ mod tests {
         let mut frames = [[0i8; 2]; FRAMES_PER_BLOCK];
         frames[0] = [-1, 127];
         frames[31] = [-128, 5];
-        let r = haptics_report(&frames, 0x13, 0xAB, BufferDepth::Low);
+        let r = haptics_report(&frames, 0x13, 0xAB, BufferDepth::Low, true);
+        assert_eq!(r[4], 0xFF);
         assert_eq!(r[1], 0x30);
         assert_eq!(r[9], 0x10);
         assert_eq!(r[10], 0xAB);

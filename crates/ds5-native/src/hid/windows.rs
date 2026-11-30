@@ -24,7 +24,7 @@ use windows_sys::Win32::Devices::HumanInterfaceDevice::{
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_DEVICE_NOT_CONNECTED, ERROR_FILE_NOT_FOUND, ERROR_GEN_FAILURE,
     ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, GENERIC_READ, GENERIC_WRITE, HANDLE,
-    INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile,
@@ -275,19 +275,14 @@ impl Device {
         let ms = timeout.map_or(INFINITE, |t| t.as_millis().min(INFINITE as u128 - 1) as u32);
         // SAFETY: the event belongs to `ov`, which stays alive until the operation is reaped.
         let wait = unsafe { WaitForSingleObject(lane.event.0, ms) };
-        let mut n = 0u32;
-        if wait == WAIT_TIMEOUT {
-            // SAFETY: cancel then reap so `ov` and the buffer are no longer in use.
-            unsafe {
-                CancelIoEx(self.handle.0, &ov);
-                GetOverlappedResult(self.handle.0, &ov, &mut n, 1);
-            }
-            return Ok(None);
-        }
         if wait != WAIT_OBJECT_0 {
-            return Err(io::Error::last_os_error());
+            // Timed out or the wait failed: cancel, then wait for the operation to finish so
+            // Windows no longer owns `ov` or the buffer when we return.
+            // SAFETY: cancelling our own pending operation.
+            unsafe { CancelIoEx(self.handle.0, &ov) };
         }
-        // SAFETY: the operation completed; this collects its result.
+        let mut n = 0u32;
+        // SAFETY: waits for completion (or cancellation) and collects the result.
         if unsafe { GetOverlappedResult(self.handle.0, &ov, &mut n, 1) } == 0 {
             let e = io::Error::last_os_error();
             if e.raw_os_error() == Some(ERROR_OPERATION_ABORTED as i32) {

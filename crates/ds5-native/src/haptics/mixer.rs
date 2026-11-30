@@ -5,7 +5,7 @@
 //! output thread owns the [`Mixer`]. It only ever *tries* to lock the queue, so a game thread
 //! can never stall it, and it hands finished sources back to game threads to free.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::{Frame, RenderContext, Source, Status};
@@ -87,16 +87,20 @@ impl Voice {
 struct Pending {
     source: Box<dyn Source>,
     state: Arc<VoiceState>,
+    epoch: u64,
 }
 
 #[derive(Default)]
 struct Shared {
     pending: Mutex<Vec<Pending>>,
+    /// Mirrors `pending.len()` so the output thread can check for work without locking.
+    queued: AtomicUsize,
     graveyard: Mutex<Vec<Box<dyn Source>>>,
     master: AtomicF32,
-    stop_all: AtomicBool,
+    /// Incremented by `stop_all`; voices started under an older epoch are stopped.
+    epoch: AtomicU64,
     active: AtomicUsize,
-    notify: Notify,
+    notify: Arc<Notify>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -133,9 +137,15 @@ impl Haptics {
     /// [`Controller`](crate::Controller) does this for you; use it directly to drive your own
     /// transport or to render offline.
     pub fn new() -> (Haptics, Mixer) {
+        Haptics::with_notify(Arc::default())
+    }
+
+    /// Like [`new`](Self::new), waking `notify` whenever a voice is queued.
+    pub(crate) fn with_notify(notify: Arc<Notify>) -> (Haptics, Mixer) {
         let shared = Arc::new(Shared {
             master: AtomicF32::new(1.0),
             graveyard: Mutex::new(Vec::with_capacity(MAX_VOICES * 2)),
+            notify,
             ..Shared::default()
         });
         let mixer = Mixer {
@@ -163,21 +173,34 @@ impl Haptics {
             finished: AtomicBool::new(false),
         });
         let voice = Voice { state: state.clone() };
-        self.shared
-            .pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(Pending { source, state });
+        let dropped = {
+            let mut pending = lock(&self.shared.pending);
+            // A burst queued while nothing renders (e.g. while disconnected) is capped like
+            // the mixer itself: the oldest queued voices give way.
+            let dropped = if pending.len() >= MAX_VOICES { Some(pending.remove(0)) } else { None };
+            let epoch = self.shared.epoch.load(Ordering::Acquire);
+            pending.push(Pending { source, state, epoch });
+            self.shared.queued.store(pending.len(), Ordering::Release);
+            dropped
+        };
+        if let Some(p) = dropped {
+            p.state.finished.store(true, Ordering::Release);
+        }
         self.shared.notify.notify();
         voice
     }
 
     /// Stops every voice playing or queued now. Voices started afterwards are not affected.
     pub fn stop_all(&self) {
-        for p in lock(&self.shared.pending).drain(..) {
+        let drained: Vec<Pending> = {
+            let mut pending = lock(&self.shared.pending);
+            self.shared.epoch.fetch_add(1, Ordering::AcqRel);
+            self.shared.queued.store(0, Ordering::Release);
+            pending.drain(..).collect()
+        };
+        for p in drained {
             p.state.finished.store(true, Ordering::Release);
         }
-        self.shared.stop_all.store(true, Ordering::Release);
         self.shared.notify.notify();
     }
 
@@ -194,12 +217,7 @@ impl Haptics {
 
     /// Voices currently playing (as of the last mixed block) plus voices queued.
     pub fn active_voices(&self) -> usize {
-        let queued = self.shared.pending.lock().map(|p| p.len()).unwrap_or(0);
-        self.shared.active.load(Ordering::Relaxed) + queued
-    }
-
-    pub(crate) fn notifier(&self) -> &Notify {
-        &self.shared.notify
+        self.shared.active.load(Ordering::Relaxed) + self.shared.queued.load(Ordering::Acquire)
     }
 
     fn collect_garbage(&self) {
@@ -212,6 +230,7 @@ impl Haptics {
 struct Active {
     source: Box<dyn Source>,
     state: Arc<VoiceState>,
+    epoch: u64,
     gain: f32,
     pan: f32,
     /// Remaining fade gain and its per-frame step once stopping.
@@ -248,32 +267,46 @@ fn soft_clip(x: f32) -> f32 {
 impl Mixer {
     /// Whether there is anything to render: playing or queued voices.
     pub fn is_active(&self) -> bool {
-        !self.voices.is_empty()
-            || self.shared.pending.try_lock().map(|p| !p.is_empty()).unwrap_or(true)
+        !self.voices.is_empty() || self.shared.queued.load(Ordering::Acquire) > 0
     }
 
-    fn retire(&mut self, index: usize) {
-        let v = self.voices.swap_remove(index);
+    fn bury(&self, v: Active) {
         v.state.finished.store(true, Ordering::Release);
+        // Sources are freed by the next `play` on a game thread, not here.
         match self.shared.graveyard.try_lock() {
             Ok(mut g) if g.len() < g.capacity() => g.push(v.source),
             _ => drop(v.source),
         }
     }
 
+    fn retire(&mut self, index: usize) {
+        let v = self.voices.swap_remove(index);
+        self.bury(v);
+    }
+
     fn admit(&mut self) {
         if let Ok(mut pending) = self.shared.pending.try_lock() {
             std::mem::swap(&mut *pending, &mut self.incoming);
+            self.shared.queued.store(0, Ordering::Release);
         }
-        for p in self.incoming.drain(..) {
+        let mut incoming = std::mem::take(&mut self.incoming);
+        for p in incoming.drain(..) {
             if self.voices.len() == MAX_VOICES {
                 let v = self.voices.remove(0);
-                v.state.finished.store(true, Ordering::Release);
+                self.bury(v);
             }
             let gain = p.state.gain.get();
             let pan = p.state.pan.get();
-            self.voices.push(Active { source: p.source, state: p.state, gain, pan, fade: None });
+            self.voices.push(Active {
+                source: p.source,
+                state: p.state,
+                epoch: p.epoch,
+                gain,
+                pan,
+                fade: None,
+            });
         }
+        self.incoming = incoming;
     }
 
     /// Mixes the next `out.len()` frames at `rate` Hz into `out` (overwriting it).
@@ -281,13 +314,13 @@ impl Mixer {
     /// Returns whether any voice is still playing afterwards.
     pub fn render(&mut self, out: &mut [Frame], rate: f32) -> bool {
         out.fill([0.0; 2]);
-        if self.shared.stop_all.swap(false, Ordering::AcqRel) {
-            // Only voices admitted before this point; anything queued later starts normally.
-            for v in &mut self.voices {
+        self.admit();
+        let epoch = self.shared.epoch.load(Ordering::Acquire);
+        for v in &mut self.voices {
+            if v.epoch < epoch && v.state.stop.get().is_nan() {
                 v.state.stop.set(0.01);
             }
         }
-        self.admit();
         let master = self.shared.master.get();
         let mut ctx = RenderContext::new(rate);
         let mut i = 0;

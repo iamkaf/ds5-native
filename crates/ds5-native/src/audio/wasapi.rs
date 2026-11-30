@@ -18,12 +18,13 @@ use windows_sys::Win32::Media::Audio::{
     DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eCapture, eRender,
 };
 use windows_sys::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, STGM_READ,
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    CoUninitialize, STGM_READ,
 };
 use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows_sys::core::{GUID, HRESULT};
 
-use super::{Capture, Playback, UsbDevice, UsbRenderer};
+use super::{Capture, Playback, UsbRenderer};
 use crate::hid::DeviceInfo;
 
 const CLSID_MM_DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xBCDE0395_E52F_467C_8E3D_C4579291692E);
@@ -145,9 +146,6 @@ struct CaptureClientVtbl {
 /// An owned COM interface pointer.
 struct Com(*mut c_void);
 
-// SAFETY: every object here is created in the multithreaded apartment.
-unsafe impl Send for Com {}
-
 impl Com {
     /// The object's vtable, viewed as `V`.
     ///
@@ -180,9 +178,34 @@ fn check(hr: HRESULT, what: &str) -> io::Result<()> {
     }
 }
 
-fn com_init() {
-    // SAFETY: initialising COM on this thread; repeated calls are harmless.
-    unsafe { CoInitializeEx(ptr::null(), COINIT_MULTITHREADED as u32) };
+/// COM initialised on the current thread for as long as this lives. Every object created
+/// through it is used and released on the same thread.
+struct ComGuard {
+    owned: bool,
+}
+
+const RPC_E_CHANGED_MODE: HRESULT = 0x8001_0106_u32 as i32;
+
+impl ComGuard {
+    fn init() -> io::Result<ComGuard> {
+        // SAFETY: initialising COM on this thread.
+        let hr = unsafe { CoInitializeEx(ptr::null(), COINIT_MULTITHREADED as u32) };
+        if hr == RPC_E_CHANGED_MODE {
+            // The thread already uses another apartment; use it as is.
+            return Ok(ComGuard { owned: false });
+        }
+        check(hr, "initialising COM")?;
+        Ok(ComGuard { owned: true })
+    }
+}
+
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.owned {
+            // SAFETY: balances the successful CoInitializeEx above (S_OK or S_FALSE).
+            unsafe { CoUninitialize() };
+        }
+    }
 }
 
 fn friendly_name(device: &Com) -> Option<String> {
@@ -214,7 +237,6 @@ fn friendly_name(device: &Com) -> Option<String> {
 
 /// Finds the first active endpoint in `flow` whose name marks it as a DualSense.
 fn find_endpoint(flow: i32) -> io::Result<(Com, String)> {
-    com_init();
     let mut e = ptr::null_mut();
     check(
         // SAFETY: a COM call on a live interface with valid arguments.
@@ -287,9 +309,6 @@ struct Stream {
     event: HANDLE,
     buffer_frames: u32,
 }
-
-// SAFETY: COM objects in the MTA and an event handle.
-unsafe impl Send for Stream {}
 
 impl Drop for Stream {
     fn drop(&mut self) {
@@ -409,17 +428,14 @@ fn open_stream(
     Ok((stream, mix))
 }
 
+// Field order matters: the stream is released before COM is uninitialised.
 struct WasapiPlayback {
     stream: Stream,
-    initialised: bool,
+    _com: ComGuard,
 }
 
 impl Playback for WasapiPlayback {
     fn run_block(&mut self, renderer: &mut UsbRenderer) -> io::Result<()> {
-        if !self.initialised {
-            com_init();
-            self.initialised = true;
-        }
         let s = &self.stream;
         // SAFETY: waiting on our own event.
         if unsafe { WaitForSingleObject(s.event, 100) } != WAIT_OBJECT_0 {
@@ -457,15 +473,11 @@ impl Playback for WasapiPlayback {
 
 struct WasapiCapture {
     stream: Stream,
-    initialised: bool,
+    _com: ComGuard,
 }
 
 impl Capture for WasapiCapture {
     fn read(&mut self, out: &mut Vec<f32>) -> io::Result<()> {
-        if !self.initialised {
-            com_init();
-            self.initialised = true;
-        }
         let s = &self.stream;
         // SAFETY: waiting on our own event.
         if unsafe { WaitForSingleObject(s.event, 100) } != WAIT_OBJECT_0 {
@@ -515,7 +527,8 @@ impl Capture for WasapiCapture {
     }
 }
 
-pub(super) fn open(_device: &DeviceInfo) -> io::Result<UsbDevice> {
+pub(super) fn open_playback(_device: &DeviceInfo) -> io::Result<(Box<dyn Playback>, String)> {
+    let com = ComGuard::init()?;
     let (render, name) = find_endpoint(eRender)?;
     let (stream, mix) = open_stream(&render, 4, 0x33, &IID_IAUDIO_RENDER_CLIENT)?;
     if mix != 0 && mix < 4 {
@@ -523,18 +536,12 @@ pub(super) fn open(_device: &DeviceInfo) -> io::Result<UsbDevice> {
             "\"{name}\" is set to {mix} channels; set it to 4 channels (Quadraphonic) in Sound settings for HD haptics"
         )));
     }
-    let (capture, capture_error) = match find_endpoint(eCapture)
-        .and_then(|(d, _)| open_stream(&d, 2, 0x3, &IID_IAUDIO_CAPTURE_CLIENT))
-    {
-        Ok((stream, _)) => {
-            (Some(Box::new(WasapiCapture { stream, initialised: false }) as Box<dyn Capture>), None)
-        }
-        Err(e) => (None, Some(e.to_string())),
-    };
-    Ok(UsbDevice {
-        playback: Box::new(WasapiPlayback { stream, initialised: false }),
-        capture,
-        name: format!("WASAPI {name}"),
-        capture_error,
-    })
+    Ok((Box::new(WasapiPlayback { stream, _com: com }), format!("WASAPI {name}")))
+}
+
+pub(super) fn open_capture(_device: &DeviceInfo) -> io::Result<Box<dyn Capture>> {
+    let com = ComGuard::init()?;
+    let (device, _) = find_endpoint(eCapture)?;
+    let (stream, _) = open_stream(&device, 2, 0x3, &IID_IAUDIO_CAPTURE_CLIENT)?;
+    Ok(Box::new(WasapiCapture { stream, _com: com }))
 }

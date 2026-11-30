@@ -28,6 +28,7 @@ fn main() {
                 }
                 HubEvent::Disconnected(_) => println!("disconnected; plug it back in"),
                 HubEvent::OpenFailed { error, .. } => eprintln!("cannot open controller: {error}"),
+                _ => {}
             }
         }
         let Some(pad) = hub.connected().into_iter().next() else {

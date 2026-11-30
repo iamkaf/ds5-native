@@ -15,8 +15,9 @@ pub const FIRMWARE_INFO_SIZE: usize = 64;
 
 /// Raw accelerometer units per g after calibration.
 pub const ACCEL_RES_PER_G: f32 = 8192.0;
-/// Raw gyroscope units per degree per second, used when calibration is missing.
-pub const GYRO_RES_PER_DEG_S: f32 = 1024.0;
+/// Degrees per second per raw gyroscope unit when calibration is missing: the raw range
+/// spans ±2048 °/s, as in the Linux driver's fallback.
+pub const GYRO_FALLBACK_SCALE: f32 = 2048.0 / 32767.0;
 
 fn le16(b: &[u8], i: usize) -> i16 {
     i16::from_le_bytes([b[i], b[i + 1]])
@@ -37,7 +38,7 @@ impl Default for Calibration {
     /// Nominal values, used when the controller reports no usable calibration.
     fn default() -> Self {
         Calibration {
-            gyro_scale: [1.0 / GYRO_RES_PER_DEG_S; 3],
+            gyro_scale: [GYRO_FALLBACK_SCALE; 3],
             accel_bias: [0.0; 3],
             accel_scale: [1.0 / ACCEL_RES_PER_G; 3],
         }
@@ -194,7 +195,9 @@ mod tests {
     fn broken_calibration_falls_back() {
         let mut r = [0u8; CALIBRATION_SIZE];
         r[0] = CALIBRATION;
-        assert_eq!(Calibration::parse(&r).unwrap(), Calibration::default());
+        let cal = Calibration::parse(&r).unwrap();
+        assert_eq!(cal, Calibration::default());
+        assert!((cal.gyro([32767, 0, 0])[0] - 2048.0).abs() < 0.01);
         assert!(Calibration::parse(&r[..10]).is_none());
     }
 

@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::dl::dyn_api;
-use super::{Capture, Playback, UsbDevice, UsbRenderer};
+use super::{Capture, Playback, UsbRenderer};
 use crate::hid::DeviceInfo;
 
 dyn_api! {
@@ -22,12 +22,14 @@ dyn_api! {
         fn snd_pcm_readi(pcm: *mut c_void, buf: *mut c_void, frames: c_ulong) -> c_long;
         fn snd_pcm_recover(pcm: *mut c_void, err: c_int, silent: c_int) -> c_int;
         fn snd_pcm_close(pcm: *mut c_void) -> c_int;
+        fn snd_pcm_nonblock(pcm: *mut c_void, nonblock: c_int) -> c_int;
         fn snd_strerror(err: c_int) -> *const c_char;
     }
 }
 
 const STREAM_PLAYBACK: c_int = 0;
 const STREAM_CAPTURE: c_int = 1;
+const OPEN_NONBLOCK: c_int = 1;
 const FORMAT_S16_LE: c_int = 2;
 const ACCESS_RW_INTERLEAVED: c_int = 3;
 const RATE: u32 = 48_000;
@@ -82,12 +84,16 @@ impl Pcm {
     fn open(api: &'static Api, name: &str, stream: c_int, channels: u32) -> io::Result<Pcm> {
         let cname = CString::new(name).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
         let mut pcm = std::ptr::null_mut();
+        // Open without blocking so a busy card fails at once instead of hanging discovery,
+        // then switch to blocking I/O, which paces the stream.
         // SAFETY: valid out pointer and C string.
-        let r = unsafe { (api.snd_pcm_open)(&mut pcm, cname.as_ptr(), stream, 0) };
+        let r = unsafe { (api.snd_pcm_open)(&mut pcm, cname.as_ptr(), stream, OPEN_NONBLOCK) };
         if r < 0 {
             return Err(error(api, r, &format!("opening {name}")));
         }
         let pcm = Pcm { api, pcm };
+        // SAFETY: `pcm` is open.
+        unsafe { (api.snd_pcm_nonblock)(pcm.pcm, 0) };
         // SAFETY: `pcm` is open.
         let r = unsafe {
             (api.snd_pcm_set_params)(
@@ -128,7 +134,15 @@ impl Playback for AlsaPlayback {
             }
         });
         let mut done = 0;
+        let mut attempts = 0;
         while done < PERIOD {
+            attempts += 1;
+            if attempts > 8 {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "audio device stopped accepting data",
+                ));
+            }
             // SAFETY: the buffer holds PERIOD 4-channel frames.
             let r = unsafe {
                 (self.pcm.api.snd_pcm_writei)(
@@ -181,25 +195,23 @@ impl Capture for AlsaCapture {
     }
 }
 
-pub(super) fn open(device: &DeviceInfo) -> io::Result<UsbDevice> {
+fn card_name(device: &DeviceInfo) -> io::Result<(&'static Api, String)> {
     let api = Api::get()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "libasound.so.2 not found"))?;
     let card = find_card(device).ok_or_else(|| {
         io::Error::new(io::ErrorKind::NotFound, "no ALSA sound card for this controller")
     })?;
-    let name = format!("hw:{card},0");
-    let playback = Pcm::open(api, &name, STREAM_PLAYBACK, 4)?;
-    let (capture, capture_error) = match Pcm::open(api, &name, STREAM_CAPTURE, 2) {
-        Ok(pcm) => (
-            Some(Box::new(AlsaCapture { pcm, buf: vec![0; PERIOD * 2] }) as Box<dyn Capture>),
-            None,
-        ),
-        Err(e) => (None, Some(e.to_string())),
-    };
-    Ok(UsbDevice {
-        playback: Box::new(AlsaPlayback { pcm: playback, buf: vec![0; PERIOD * 4] }),
-        capture,
-        name: format!("ALSA {name}"),
-        capture_error,
-    })
+    Ok((api, format!("hw:{card},0")))
+}
+
+pub(super) fn open_playback(device: &DeviceInfo) -> io::Result<(Box<dyn Playback>, String)> {
+    let (api, name) = card_name(device)?;
+    let pcm = Pcm::open(api, &name, STREAM_PLAYBACK, 4)?;
+    Ok((Box::new(AlsaPlayback { pcm, buf: vec![0; PERIOD * 4] }), format!("ALSA {name}")))
+}
+
+pub(super) fn open_capture(device: &DeviceInfo) -> io::Result<Box<dyn Capture>> {
+    let (api, name) = card_name(device)?;
+    let pcm = Pcm::open(api, &name, STREAM_CAPTURE, 2)?;
+    Ok(Box::new(AlsaCapture { pcm, buf: vec![0; PERIOD * 2] }))
 }

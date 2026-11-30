@@ -307,7 +307,7 @@ impl<S: Source + Clone> Source for Repeat<S> {
             }
             self.current = self.template.clone();
             self.gap_left = self.gap;
-            if end == 0 && self.gap <= 0.0 {
+            if end == 0 && (self.gap.is_nan() || self.gap <= 0.0) {
                 // A source that produces nothing would loop forever within one block.
                 out[pos..].fill([0.0; 2]);
                 return Status::Finished(pos);

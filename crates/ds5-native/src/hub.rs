@@ -6,13 +6,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::controller::{Controller, Error, Options};
+use crate::controller::{Controller, Error, Options, probe_mac};
 use crate::hid::{self, DeviceInfo};
 use crate::protocol::MacAddress;
 use crate::util::Notify;
 
 /// Something that happened to a controller.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum HubEvent {
     /// A controller the hub had not seen before connected.
     Connected(Controller),
@@ -21,10 +22,12 @@ pub enum HubEvent {
     Reconnected(Controller),
     /// A controller disconnected. The handle stays valid and will reconnect.
     Disconnected(Controller),
-    /// A controller was found but could not be opened (for example, missing permissions).
+    /// A controller was found but could not be opened.
     OpenFailed {
         /// The device that failed.
         device: DeviceInfo,
+        /// The process lacks permission to open it (on Linux, the udev rule is missing).
+        permission_denied: bool,
         /// Why, as text.
         error: String,
     },
@@ -174,11 +177,29 @@ fn push(inner: &Inner, event: HubEvent) {
 fn watch(inner: &Inner, interval: Duration) {
     // Paths that failed to open, with when to retry them.
     let mut backoff: HashMap<String, Instant> = HashMap::new();
-    while !inner.stop.load(Ordering::Acquire) {
-        scan(inner, &mut backoff);
+    loop {
+        // Sampled before checking `stop`, so a wake-up sent during the scan is not missed.
         let g = inner.notify.generation();
+        if inner.stop.load(Ordering::Acquire) {
+            return;
+        }
+        scan(inner, &mut backoff);
+        if inner.stop.load(Ordering::Acquire) {
+            return;
+        }
         inner.notify.wait(g, interval);
     }
+}
+
+fn open_failed(inner: &Inner, device: DeviceInfo, e: &Error) {
+    push(
+        inner,
+        HubEvent::OpenFailed {
+            permission_denied: matches!(e, Error::PermissionDenied(_)),
+            error: e.to_string(),
+            device,
+        },
+    );
 }
 
 fn scan(inner: &Inner, backoff: &mut HashMap<String, Instant>) {
@@ -201,38 +222,55 @@ fn scan(inner: &Inner, backoff: &mut HashMap<String, Instant>) {
         if known {
             continue;
         }
-        let probe = Controller::detached(inner.options);
-        if let Err(e) = probe.attach(&device) {
-            let delay = if matches!(e, Error::PermissionDenied(_)) { 5 } else { 2 };
-            backoff.insert(device.path.clone(), now + Duration::from_secs(delay));
-            push(inner, HubEvent::OpenFailed { device, error: e.to_string() });
-            continue;
-        }
-        let mac = probe.mac();
+        // Identify the controller first, without starting any output.
+        let mac = match probe_mac(&device) {
+            Ok(mac) => mac,
+            Err(e) => {
+                let delay = if matches!(e, Error::PermissionDenied(_)) { 5 } else { 2 };
+                backoff.insert(device.path.clone(), now + Duration::from_secs(delay));
+                open_failed(inner, device, &e);
+                continue;
+            }
+        };
         let mut entries = lock(&inner.entries);
-        let existing = mac.and_then(|m| entries.iter_mut().find(|e| e.mac == Some(m)));
-        match existing {
+        match mac.and_then(|m| entries.iter_mut().find(|e| e.mac == Some(m))) {
             Some(e) if e.controller.is_connected() && device.transport != crate::Transport::Usb => {
                 // Already connected (by cable): ignore its Bluetooth interface while the cable
                 // connection lasts, so the two never take turns.
-                probe.close();
                 backoff.insert(device.path.clone(), now + Duration::from_secs(2));
             }
             Some(e) => {
-                // The same controller again: hand the connection to the existing handle so the
+                // The same controller again: give the connection to the existing handle so the
                 // game keeps its handle, output state and haptics.
-                probe.close();
-                if e.controller.attach(&device).is_ok() {
-                    e.path = Some(device.path.clone());
-                    push(inner, HubEvent::Reconnected(e.controller.clone()));
-                } else {
-                    e.path = None;
-                    backoff.insert(device.path.clone(), now + Duration::from_secs(1));
+                match e.controller.attach(&device) {
+                    Ok(()) => {
+                        e.path = Some(device.path.clone());
+                        push(inner, HubEvent::Reconnected(e.controller.clone()));
+                    }
+                    Err(err) => {
+                        e.path = None;
+                        backoff.insert(device.path.clone(), now + Duration::from_secs(1));
+                        open_failed(inner, device, &err);
+                    }
                 }
             }
             None => {
-                entries.push(Entry { controller: probe.clone(), mac, path: Some(device.path) });
-                push(inner, HubEvent::Connected(probe));
+                let controller = Controller::detached(inner.options);
+                match controller.attach(&device) {
+                    Ok(()) => {
+                        let mac = controller.mac().or(mac);
+                        entries.push(Entry {
+                            controller: controller.clone(),
+                            mac,
+                            path: Some(device.path),
+                        });
+                        push(inner, HubEvent::Connected(controller));
+                    }
+                    Err(err) => {
+                        backoff.insert(device.path.clone(), now + Duration::from_secs(2));
+                        open_failed(inner, device, &err);
+                    }
+                }
             }
         }
     }

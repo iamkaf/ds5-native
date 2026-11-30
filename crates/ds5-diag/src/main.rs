@@ -64,7 +64,7 @@ fn with_pad(f: impl FnOnce(&Controller) -> Result<ExitCode>) -> Result<ExitCode>
     // demo (where the OS exposes its input devices to this user).
     let info =
         ds5_native::hid::enumerate()?.into_iter().next().ok_or(ds5_native::Error::NotFound)?;
-    let options = ds5_native::Options { grab_os_input: true, ..Default::default() };
+    let options = ds5_native::Options::default().grab_os_input(true);
     let pad = Controller::open_with(&info, options)?;
     // Give the input thread a moment to receive the first full report.
     pad.wait_input(Duration::from_millis(500));
@@ -259,9 +259,10 @@ fn hotplug(seconds: u64) -> Result<ExitCode> {
                 HubEvent::Connected(c) => println!("connected     {}", describe(&c)),
                 HubEvent::Reconnected(c) => println!("reconnected   {}", describe(&c)),
                 HubEvent::Disconnected(c) => println!("disconnected  {}", describe(&c)),
-                HubEvent::OpenFailed { device, error } => {
+                HubEvent::OpenFailed { device, error, .. } => {
                     println!("open failed   {}: {error}", device.path)
                 }
+                _ => {}
             }
         }
     }

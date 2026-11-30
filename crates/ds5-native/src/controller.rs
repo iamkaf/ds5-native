@@ -7,19 +7,20 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::audio::{self, AudioStatus, MicBuffer, MixerSlot, Speaker};
-use crate::haptics::{Frame, Haptics, Mixer};
+use crate::audio::{self, AudioStatus, MicBuffer, MixerLease, MixerSlot, Speaker};
+use crate::haptics::{Frame, Haptics};
 use crate::hid::{self, DeviceInfo, HidDevice, Model, Transport};
 use crate::protocol::bt_audio::{self, BufferDepth};
 use crate::protocol::output::{self, EncodeOptions};
 use crate::protocol::{
     Calibration, FirmwareInfo, InputState, MacAddress, OutputState, Rgb, Rumble, TriggerEffect,
-    feature, input,
+    crc, feature, input,
 };
 use crate::util::Notify;
 
 /// Something went wrong opening or talking to a controller.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// No DualSense is connected.
     NotFound,
@@ -73,10 +74,11 @@ impl From<crate::protocol::trigger::InvalidTriggerEffect> for Error {
 
 /// How grip haptics reach the controller on the current connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum HapticsPath {
     /// Waveform haptics streamed in Bluetooth report `0x32` at 3 kHz, 8-bit.
     Bluetooth,
-    /// Waveform haptics through the controller's USB audio interface at 48 kHz, 16-bit.
+    /// Waveform haptics through the controller's USB audio interface at 48 kHz.
     UsbAudio,
     /// No waveform path is available (for example, USB without access to the audio device).
     /// The mix is reduced to its envelope and played on the rumble emulation, which keeps
@@ -103,8 +105,10 @@ pub struct ControllerInfo {
     pub path: String,
 }
 
-/// Tuning for a controller connection.
+/// Tuning for a controller connection. Start from `Options::default()` and adjust with the
+/// builder methods.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Options {
     /// Bluetooth haptics buffer depth: lower is snappier, higher tolerates a busier system.
     pub bt_buffer_depth: BufferDepth,
@@ -129,8 +133,35 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    /// Sets [`bt_buffer_depth`](Self::bt_buffer_depth).
+    pub fn bt_buffer_depth(mut self, depth: BufferDepth) -> Self {
+        self.bt_buffer_depth = depth;
+        self
+    }
+
+    /// Sets [`usb_audio`](Self::usb_audio).
+    pub fn usb_audio(mut self, enabled: bool) -> Self {
+        self.usb_audio = enabled;
+        self
+    }
+
+    /// Sets [`haptics_tail`](Self::haptics_tail).
+    pub fn haptics_tail(mut self, tail: Duration) -> Self {
+        self.haptics_tail = tail;
+        self
+    }
+
+    /// Sets [`grab_os_input`](Self::grab_os_input).
+    pub fn grab_os_input(mut self, grab: bool) -> Self {
+        self.grab_os_input = grab;
+        self
+    }
+}
+
 /// Counters for diagnostics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Stats {
     /// Input reports decoded.
     pub input_reports: u64,
@@ -140,7 +171,7 @@ pub struct Stats {
     pub output_reports: u64,
     /// Haptics blocks written over Bluetooth.
     pub haptic_blocks: u64,
-    /// Haptics blocks that went out late enough to risk an audible or tactile gap.
+    /// Haptics blocks that went out late enough to risk a gap.
     pub late_blocks: u64,
     /// Failed writes.
     pub write_errors: u64,
@@ -159,11 +190,11 @@ struct AtomicStats {
     connections: AtomicU64,
 }
 
-impl AtomicStats {
-    fn bump(c: &AtomicU64) {
-        c.fetch_add(1, Ordering::Relaxed);
-    }
+fn bump(c: &AtomicU64) {
+    c.fetch_add(1, Ordering::Relaxed);
+}
 
+impl AtomicStats {
     fn snapshot(&self) -> Stats {
         let l = |c: &AtomicU64| c.load(Ordering::Relaxed);
         Stats {
@@ -180,6 +211,11 @@ impl AtomicStats {
 
 const HISTORY: usize = 512;
 
+/// Minimum spacing between main output reports. Coalesces rapid state changes (a lightbar
+/// animated every frame, for example) so they cannot flood the link: over Bluetooth an
+/// unthrottled stream of reports overflows BlueZ's queue and drops the device.
+const OUTPUT_GAP: Duration = Duration::from_millis(10);
+
 struct InputStore {
     latest: InputState,
     seq: u64,
@@ -190,9 +226,11 @@ struct InputStore {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InputCursor(u64);
 
-/// State that outlives any single connection.
+/// State shared by the handle and the connection's threads. It never owns the threads, so
+/// dropping the last handle always stops them.
 struct Shared {
     options: Options,
+    notify: Arc<Notify>,
     input: Mutex<InputStore>,
     input_notify: Notify,
     output: Mutex<OutputState>,
@@ -200,11 +238,23 @@ struct Shared {
     mixer: MixerSlot,
     speaker: Speaker,
     mic: Arc<MicBuffer>,
-    connection: Mutex<Option<Connection>>,
     info: Mutex<Option<ControllerInfo>>,
     haptics_path: Mutex<HapticsPath>,
     audio_status: Mutex<AudioStatus>,
     stats: AtomicStats,
+}
+
+/// Owns the connection; dropped when the last [`Controller`] handle goes away.
+struct Owner {
+    shared: Arc<Shared>,
+    /// Held for the whole of a connect or disconnect, so they never interleave.
+    conn: Mutex<Option<Connection>>,
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        drop(lock(&self.conn).take());
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -217,16 +267,16 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// rumble) and the haptics mixer, so that when a [`Hub`](crate::Hub) reconnects the same
 /// controller (by Bluetooth address, also when switching between USB and Bluetooth) everything
 /// is restored. While disconnected every method still works; output is applied on reconnect
-/// and input stays at its last value.
+/// and input stays at its last value. Dropping the last handle closes the connection.
 #[derive(Clone)]
 pub struct Controller {
-    shared: Arc<Shared>,
+    owner: Arc<Owner>,
 }
 
 impl std::fmt::Debug for Controller {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Controller")
-            .field("info", &*lock(&self.shared.info))
+            .field("info", &*lock(&self.shared().info))
             .field("connected", &self.is_connected())
             .finish()
     }
@@ -251,66 +301,73 @@ impl Controller {
         Ok(c)
     }
 
-    /// A handle with no connection yet. Attach one with [`attach`](Self::attach).
+    fn shared(&self) -> &Shared {
+        &self.owner.shared
+    }
+
+    /// A handle with no connection yet.
     pub(crate) fn detached(options: Options) -> Controller {
-        let (haptics, mixer) = Haptics::new();
-        Controller {
-            shared: Arc::new(Shared {
-                options,
-                input: Mutex::new(InputStore {
-                    latest: InputState::default(),
-                    seq: 0,
-                    ring: vec![(0, InputState::default()); HISTORY].into_boxed_slice(),
-                }),
-                input_notify: Notify::default(),
-                output: Mutex::new(OutputState::default()),
-                haptics,
-                mixer: Arc::new(Mutex::new(Some(mixer))),
-                speaker: Speaker::new(),
-                mic: Arc::new(MicBuffer::new()),
-                connection: Mutex::new(None),
-                info: Mutex::new(None),
-                haptics_path: Mutex::new(HapticsPath::None),
-                audio_status: Mutex::new(AudioStatus::default()),
-                stats: AtomicStats::default(),
+        let notify = Arc::new(Notify::default());
+        let (haptics, mixer) = Haptics::with_notify(notify.clone());
+        let shared = Arc::new(Shared {
+            options,
+            input: Mutex::new(InputStore {
+                latest: InputState::default(),
+                seq: 0,
+                ring: vec![(0, InputState::default()); HISTORY].into_boxed_slice(),
             }),
-        }
+            input_notify: Notify::default(),
+            output: Mutex::new(OutputState::default()),
+            haptics,
+            mixer: Arc::new(Mutex::new(Some(mixer))),
+            speaker: Speaker::new(notify.clone()),
+            mic: Arc::new(MicBuffer::new()),
+            info: Mutex::new(None),
+            haptics_path: Mutex::new(HapticsPath::None),
+            audio_status: Mutex::new(AudioStatus::default()),
+            stats: AtomicStats::default(),
+            notify,
+        });
+        Controller { owner: Arc::new(Owner { shared, conn: Mutex::new(None) }) }
     }
 
     /// Opens `device` and makes it this controller's connection, replacing any previous one.
     pub(crate) fn attach(&self, device: &DeviceInfo) -> Result<(), Error> {
-        self.detach();
-        let conn = Connection::open(self.shared.clone(), device)?;
-        *lock(&self.shared.connection) = Some(conn);
-        AtomicStats::bump(&self.shared.stats.connections);
+        let mut conn = lock(&self.owner.conn);
+        // Stop the old connection completely (threads joined, mixers returned) before the new
+        // one starts.
+        drop(conn.take());
+        *lock(&self.shared().haptics_path) = HapticsPath::None;
+        *conn = Some(Connection::open(self.owner.shared.clone(), device)?);
+        bump(&self.shared().stats.connections);
         Ok(())
     }
 
     /// Stops and drops the current connection, if any.
     pub(crate) fn detach(&self) {
-        let conn = lock(&self.shared.connection).take();
-        drop(conn);
-        *lock(&self.shared.haptics_path) = HapticsPath::None;
+        let mut conn = lock(&self.owner.conn);
+        drop(conn.take());
+        *lock(&self.shared().haptics_path) = HapticsPath::None;
     }
 
     /// Whether the controller is currently connected and responding.
     pub fn is_connected(&self) -> bool {
-        lock(&self.shared.connection).as_ref().is_some_and(|c| c.alive.load(Ordering::Acquire))
+        lock(&self.owner.conn).as_ref().is_some_and(|c| c.alive.load(Ordering::Acquire))
     }
 
     /// Static information about the current (or last) connection.
     pub fn info(&self) -> Option<ControllerInfo> {
-        lock(&self.shared.info).clone()
+        lock(&self.shared().info).clone()
     }
 
     /// The controller's Bluetooth address, its stable identity.
     pub fn mac(&self) -> Option<MacAddress> {
-        lock(&self.shared.info).as_ref().and_then(|i| i.mac)
+        lock(&self.shared().info).as_ref().and_then(|i| i.mac)
     }
 
     /// Latest input state.
     pub fn input(&self) -> InputState {
-        lock(&self.shared.input).latest
+        lock(&self.shared().input).latest
     }
 
     /// Latest motion sample in physical units: angular velocity in degrees per second
@@ -324,16 +381,16 @@ impl Controller {
     /// A cursor positioned at the newest input; pass it to [`read_inputs`](Self::read_inputs)
     /// to receive every report from then on.
     pub fn input_cursor(&self) -> InputCursor {
-        InputCursor(lock(&self.shared.input).seq)
+        InputCursor(lock(&self.shared().input).seq)
     }
 
     /// Appends every input report received since `cursor` to `out` and advances the cursor.
     ///
     /// Controllers report at 250 Hz (USB) to about 800 Hz (Bluetooth); use this for motion
-    /// sensing, which needs every sample. Up to the last 512 reports are kept; returns how many
+    /// sensing, which needs every sample. The last 512 reports are kept; returns how many
     /// were skipped because the cursor fell further behind.
     pub fn read_inputs(&self, cursor: &mut InputCursor, out: &mut Vec<InputState>) -> u64 {
-        let store = lock(&self.shared.input);
+        let store = lock(&self.shared().input);
         let oldest = store.seq.saturating_sub(HISTORY as u64);
         let skipped = oldest.saturating_sub(cursor.0);
         let start = cursor.0.max(oldest);
@@ -346,18 +403,19 @@ impl Controller {
 
     /// Blocks until a new input report arrives or `timeout` passes. Returns whether one did.
     pub fn wait_input(&self, timeout: Duration) -> bool {
-        let g = self.shared.input_notify.generation();
-        self.shared.input_notify.wait(g, timeout) != g
+        let n = &self.shared().input_notify;
+        let g = n.generation();
+        n.wait(g, timeout) != g
     }
 
     fn update_output(&self, f: impl FnOnce(&mut OutputState)) {
-        f(&mut lock(&self.shared.output));
-        self.shared.haptics.notifier().notify();
+        f(&mut lock(&self.shared().output));
+        self.shared().notify.notify();
     }
 
     /// The output state as requested so far.
     pub fn output_state(&self) -> OutputState {
-        *lock(&self.shared.output)
+        *lock(&self.shared().output)
     }
 
     /// Replaces the whole output state.
@@ -366,6 +424,9 @@ impl Controller {
     }
 
     /// Sets the lightbar colour.
+    ///
+    /// Like every output setter this is cheap to call every frame: changes are coalesced and
+    /// sent at most every 10 ms.
     pub fn set_lightbar(&self, color: Rgb) {
         self.update_output(|s| s.lightbar = Some(color));
     }
@@ -390,8 +451,8 @@ impl Controller {
         Ok(())
     }
 
-    /// Sets conventional rumble. While non-zero, HD haptics are silenced by the controller;
-    /// prefer [`haptics`](Self::haptics) where available.
+    /// Sets conventional rumble. While non-zero, the controller silences HD haptics; setting
+    /// it back to zero restores them. Prefer [`haptics`](Self::haptics) where available.
     pub fn set_rumble(&self, low: u8, high: u8) {
         self.update_output(|s| s.rumble = Rumble { low, high });
     }
@@ -403,41 +464,41 @@ impl Controller {
 
     /// The haptics front end. Clone it freely; it stays valid across reconnections.
     pub fn haptics(&self) -> &Haptics {
-        &self.shared.haptics
+        &self.shared().haptics
     }
 
     /// How haptics currently reach the controller.
     pub fn haptics_path(&self) -> HapticsPath {
-        *lock(&self.shared.haptics_path)
+        *lock(&self.shared().haptics_path)
     }
 
     /// The speaker front end: plays sources as audio on the controller.
     pub fn speaker(&self) -> &Speaker {
-        &self.shared.speaker
+        &self.shared().speaker
     }
 
     /// Microphone samples (mono, 48 kHz) captured from the controller, when available.
     pub fn microphone(&self) -> &MicBuffer {
-        &self.shared.mic
+        &self.shared().mic
     }
 
     /// State of the audio paths (speaker, microphone, USB audio device).
     pub fn audio_status(&self) -> AudioStatus {
-        lock(&self.shared.audio_status).clone()
+        lock(&self.shared().audio_status).clone()
     }
 
     /// Diagnostic counters.
     pub fn stats(&self) -> Stats {
-        self.shared.stats.snapshot()
+        self.shared().stats.snapshot()
     }
 
     /// Whether two handles refer to the same controller.
     pub fn same_as(&self, other: &Controller) -> bool {
-        Arc::ptr_eq(&self.shared, &other.shared)
+        Arc::ptr_eq(&self.owner, &other.owner)
     }
 
-    /// Stops the connection's threads. Other handles to this controller see it as
-    /// disconnected.
+    /// Closes the connection now rather than when the last handle is dropped. Other handles
+    /// see the controller as disconnected.
     pub fn close(&self) {
         self.detach();
     }
@@ -452,11 +513,11 @@ pub enum Trigger {
     Right,
 }
 
-/// One open connection and its threads.
+/// One open connection. Dropping it stops and joins every thread it started.
 struct Connection {
     stop: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
-    device: Arc<HidDevice>,
+    notify: Arc<Notify>,
     threads: Vec<JoinHandle<()>>,
     audio: Option<audio::UsbAudio>,
     _grab: Option<hid::InputGrab>,
@@ -465,21 +526,22 @@ struct Connection {
 impl Drop for Connection {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        self.notify.notify();
         drop(self.audio.take());
         for t in self.threads.drain(..) {
             let _ = t.join();
         }
         self.alive.store(false, Ordering::Release);
-        let _ = &self.device;
     }
 }
 
-fn read_feature<const N: usize>(dev: &HidDevice, id: u8) -> Option<[u8; N]> {
+/// Reads feature report `id`, checking its length (and CRC over Bluetooth).
+fn read_feature<const N: usize>(dev: &HidDevice, id: u8, bluetooth: bool) -> Option<[u8; N]> {
     for _ in 0..3 {
         let mut buf = [0u8; N];
         buf[0] = id;
         if let Ok(n) = dev.get_feature(&mut buf) {
-            if n > 1 && buf[0] == id {
+            if n >= N && buf[0] == id && (!bluetooth || crc::verify(crc::SEED_FEATURE, &buf)) {
                 return Some(buf);
             }
         }
@@ -488,85 +550,100 @@ fn read_feature<const N: usize>(dev: &HidDevice, id: u8) -> Option<[u8; N]> {
     None
 }
 
+/// Reads a controller's address without starting a connection. Used by the hub to recognise
+/// a controller before deciding what to do with it.
+pub(crate) fn probe_mac(device: &DeviceInfo) -> Result<Option<MacAddress>, Error> {
+    let dev = HidDevice::open(device)?;
+    let bt = device.transport == Transport::Bluetooth;
+    Ok(read_feature::<{ feature::PAIRING_INFO_SIZE }>(&dev, feature::PAIRING_INFO, bt)
+        .and_then(|r| MacAddress::parse_pairing_info(&r))
+        .or_else(|| device.serial.as_deref().and_then(MacAddress::parse_str)))
+}
+
 impl Connection {
     fn open(shared: Arc<Shared>, device: &DeviceInfo) -> Result<Connection, Error> {
         let dev = Arc::new(HidDevice::open(device)?);
+        let bt = device.transport == Transport::Bluetooth;
         // Reading the calibration report also switches a Bluetooth controller from its reduced
         // input report to the full one.
-        let calibration = read_feature::<{ feature::CALIBRATION_SIZE }>(&dev, feature::CALIBRATION)
-            .and_then(|r| Calibration::parse(&r))
-            .unwrap_or_default();
+        let calibration =
+            read_feature::<{ feature::CALIBRATION_SIZE }>(&dev, feature::CALIBRATION, bt)
+                .and_then(|r| Calibration::parse(&r))
+                .unwrap_or_default();
         let firmware =
-            read_feature::<{ feature::FIRMWARE_INFO_SIZE }>(&dev, feature::FIRMWARE_INFO)
+            read_feature::<{ feature::FIRMWARE_INFO_SIZE }>(&dev, feature::FIRMWARE_INFO, bt)
                 .and_then(|r| FirmwareInfo::parse(&r));
-        let mac = read_feature::<{ feature::PAIRING_INFO_SIZE }>(&dev, feature::PAIRING_INFO)
+        let mac = read_feature::<{ feature::PAIRING_INFO_SIZE }>(&dev, feature::PAIRING_INFO, bt)
             .and_then(|r| MacAddress::parse_pairing_info(&r))
             .or_else(|| device.serial.as_deref().and_then(MacAddress::parse_str));
-        let info = ControllerInfo {
+        let vibration_v2 = firmware.as_ref().is_none_or(FirmwareInfo::vibration_v2);
+        *lock(&shared.info) = Some(ControllerInfo {
             transport: device.transport,
             model: device.model,
             mac,
             firmware,
             calibration,
             path: device.path.clone(),
-        };
-        *lock(&shared.info) = Some(info.clone());
+        });
 
-        let stop = Arc::new(AtomicBool::new(false));
-        let alive = Arc::new(AtomicBool::new(true));
-        let mut audio = None;
-        let mut path = match device.transport {
-            Transport::Bluetooth => HapticsPath::Bluetooth,
-            Transport::Usb => HapticsPath::RumbleFallback,
+        // From here on, an early return drops `conn`, which stops whatever already started.
+        let mut conn = Connection {
+            stop: Arc::new(AtomicBool::new(false)),
+            alive: Arc::new(AtomicBool::new(true)),
+            notify: shared.notify.clone(),
+            threads: Vec::new(),
+            audio: None,
+            _grab: shared.options.grab_os_input.then(|| hid::grab_os_input(device)),
         };
+        let mut path = if bt { HapticsPath::Bluetooth } else { HapticsPath::RumbleFallback };
         let mut status = AudioStatus::default();
-        if device.transport == Transport::Usb && shared.options.usb_audio {
-            match audio::UsbAudio::start(device, &shared.mixer, &shared.speaker, &shared.mic) {
+        if !bt && shared.options.usb_audio {
+            match audio::UsbAudio::start(
+                device,
+                &shared.mixer,
+                &shared.speaker,
+                &shared.mic,
+                &shared.notify,
+            ) {
                 Ok(a) => {
                     status = a.status();
                     path = HapticsPath::UsbAudio;
-                    audio = Some(a);
+                    conn.audio = Some(a);
                 }
                 Err(e) => status.error = Some(e.to_string()),
             }
         }
-        if device.transport == Transport::Bluetooth {
+        if bt {
             status = audio::bluetooth_status();
         }
         *lock(&shared.audio_status) = status;
         *lock(&shared.haptics_path) = path;
 
-        let reader = {
-            let (shared, dev, stop, alive) =
-                (shared.clone(), dev.clone(), stop.clone(), alive.clone());
+        let audio_failed = conn.audio.as_ref().map(audio::UsbAudio::failed_flag);
+        let (s, d, stop, alive) =
+            (shared.clone(), dev.clone(), conn.stop.clone(), conn.alive.clone());
+        conn.threads.push(
             std::thread::Builder::new()
                 .name("ds5-input".into())
-                .spawn(move || read_loop(&shared, &dev, &stop, &alive))
-                .map_err(Error::Io)?
-        };
-        let writer = {
-            let (shared, dev, stop, alive) =
-                (shared.clone(), dev.clone(), stop.clone(), alive.clone());
-            let vibration_v2 = info.firmware.as_ref().is_none_or(FirmwareInfo::vibration_v2);
-            let transport = device.transport;
+                .spawn(move || read_loop(&s, &d, &stop, &alive))
+                .map_err(Error::Io)?,
+        );
+        let (s, d, stop, alive) =
+            (shared.clone(), dev.clone(), conn.stop.clone(), conn.alive.clone());
+        let transport = device.transport;
+        let model = device.model;
+        conn.threads.push(
             std::thread::Builder::new()
                 .name("ds5-output".into())
                 .spawn(move || {
                     raise_priority();
-                    let mut w = Writer::new(&shared, &dev, transport, vibration_v2, path);
+                    let mut w =
+                        Writer::new(&s, &d, transport, model, vibration_v2, path, audio_failed);
                     w.run(&stop, &alive);
                 })
-                .map_err(Error::Io)?
-        };
-        let grab = shared.options.grab_os_input.then(|| hid::grab_os_input(device));
-        Ok(Connection {
-            stop,
-            alive,
-            device: dev,
-            threads: vec![reader, writer],
-            audio,
-            _grab: grab,
-        })
+                .map_err(Error::Io)?,
+        );
+        Ok(conn)
     }
 }
 
@@ -578,7 +655,11 @@ fn read_loop(shared: &Shared, dev: &HidDevice, stop: &AtomicBool, alive: &Atomic
             Ok(n) => {
                 let report = &buf[..n];
                 if let Some(opus) = bt_audio::mic_payload(report) {
-                    shared.mic.push_opus(opus);
+                    if crc::verify(crc::SEED_INPUT, &report[..input::BT_SIZE]) {
+                        shared.mic.push_opus(opus);
+                    } else {
+                        bump(&shared.stats.input_errors);
+                    }
                     continue;
                 }
                 match input::parse(report) {
@@ -589,21 +670,21 @@ fn read_loop(shared: &Shared, dev: &HidDevice, stop: &AtomicBool, alive: &Atomic
                         store.latest = state;
                         store.ring[(seq % HISTORY as u64) as usize] = (seq, state);
                         drop(store);
-                        AtomicStats::bump(&shared.stats.input_reports);
+                        bump(&shared.stats.input_reports);
                         shared.input_notify.notify();
                     }
-                    Err(_) => AtomicStats::bump(&shared.stats.input_errors),
+                    Err(_) => bump(&shared.stats.input_errors),
                 }
             }
-            Err(e) => {
-                if hid::is_disconnect(&e) || !matches!(e.kind(), io::ErrorKind::Interrupted) {
-                    alive.store(false, Ordering::Release);
-                    shared.input_notify.notify();
-                    shared.haptics.notifier().notify();
-                    return;
-                }
-            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
         }
+    }
+    if !stop.load(Ordering::Acquire) {
+        // The device went away (or failed): mark the connection dead and wake everyone.
+        alive.store(false, Ordering::Release);
+        shared.input_notify.notify();
+        shared.notify.notify();
     }
 }
 
@@ -625,17 +706,33 @@ fn raise_priority() {
     }
 }
 
+/// Outcome of one write.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sent {
+    /// Written.
+    Ok,
+    /// Nothing needed sending.
+    Unchanged,
+    /// The write failed; try again later.
+    Failed,
+    /// The device is gone.
+    Gone,
+}
+
 struct Writer<'a> {
     shared: &'a Shared,
     dev: &'a HidDevice,
     transport: Transport,
+    model: Model,
     options: EncodeOptions,
     path: HapticsPath,
+    audio_failed: Option<Arc<AtomicBool>>,
     seq: u8,
     counter: u8,
     sent: Option<OutputState>,
+    last_output: Option<Instant>,
     leds_released: bool,
-    mixer: Option<Mixer>,
+    mixer: Option<MixerLease>,
     block: [Frame; bt_audio::FRAMES_PER_BLOCK],
     speaker_state: audio::BtSpeakerState,
 }
@@ -645,24 +742,26 @@ impl<'a> Writer<'a> {
         shared: &'a Shared,
         dev: &'a HidDevice,
         transport: Transport,
+        model: Model,
         vibration_v2: bool,
         path: HapticsPath,
+        audio_failed: Option<Arc<AtomicBool>>,
     ) -> Self {
-        let mixer = match path {
-            HapticsPath::Bluetooth | HapticsPath::RumbleFallback => lock(&shared.mixer).take(),
-            _ => None,
-        };
+        let mixer = matches!(path, HapticsPath::Bluetooth | HapticsPath::RumbleFallback)
+            .then(|| MixerLease::take(&shared.mixer));
         Writer {
             shared,
             dev,
             transport,
+            model,
             options: EncodeOptions { vibration_v2, release_leds: false },
             path,
+            audio_failed,
             seq: 0,
             counter: 0,
             sent: None,
-            // Over USB, and on Linux where the kernel driver has already set up the LEDs, there
-            // is no connection animation to wait for.
+            last_output: None,
+            // Over USB there is no pairing animation to wait for.
             leds_released: transport == Transport::Usb,
             mixer,
             block: [[0.0; 2]; bt_audio::FRAMES_PER_BLOCK],
@@ -676,83 +775,101 @@ impl<'a> Writer<'a> {
         s
     }
 
-    fn write(&self, report: &[u8]) -> bool {
+    fn write(&self, report: &[u8]) -> Sent {
         match self.dev.write(report) {
-            Ok(()) => true,
+            Ok(()) => Sent::Ok,
             Err(e) => {
-                AtomicStats::bump(&self.shared.stats.write_errors);
-                !hid::is_disconnect(&e)
+                bump(&self.shared.stats.write_errors);
+                if hid::is_disconnect(&e) { Sent::Gone } else { Sent::Failed }
             }
         }
     }
 
-    /// Sends the output state if it changed. Returns false if the device is gone.
-    fn flush_output(&mut self, extra_rumble: Option<Rumble>) -> bool {
-        let mut desired = *lock(&self.shared.output);
-        if let Some(r) = extra_rumble {
-            if desired.rumble == Rumble::default() {
-                desired.rumble = r;
-            }
-        }
-        let wants_leds = desired.lightbar.is_some()
-            || desired.player_leds.is_some()
-            || desired.led_brightness.is_some();
-        if !self.leds_released && wants_leds {
-            // Over Bluetooth the firmware owns the LEDs during its pairing animation. Wait for
-            // the sensor clock to pass ~3.4 s, then release them once and resend our colours.
-            let ts = lock(&self.shared.input).latest.sensor_timestamp;
-            if ts >= 10_200_000 {
-                self.leds_released = true;
-                let base = self.sent.unwrap_or_default();
-                let mut c = [0u8; output::COMMON_SIZE];
-                let opts = EncodeOptions { release_leds: true, ..self.options };
-                base.encode_common(Some(&base), opts, &mut c);
-                if !self.send_common(&c) {
-                    return false;
-                }
-                if let Some(sent) = &mut self.sent {
-                    sent.lightbar = None;
-                    sent.player_leds = None;
-                    sent.led_brightness = None;
-                }
-            } else {
-                let prev = self.sent.unwrap_or_default();
-                desired.lightbar = prev.lightbar;
-                desired.player_leds = prev.player_leds;
-                desired.led_brightness = prev.led_brightness;
-            }
-        }
-        if desired.audio.is_none() && self.shared.speaker.is_active() {
-            desired.audio = Some(audio::auto_routing(lock(&self.shared.input).latest.headphones));
-        }
-        if self.sent == Some(desired) {
-            return true;
-        }
-        let mut c = [0u8; output::COMMON_SIZE];
-        desired.encode_common(self.sent.as_ref(), self.options, &mut c);
-        if !self.send_common(&c) {
-            return false;
-        }
-        self.sent = Some(desired);
-        true
-    }
-
-    fn send_common(&mut self, c: &[u8; output::COMMON_SIZE]) -> bool {
-        let ok = match self.transport {
-            Transport::Usb => self.write(&output::usb_report(c)),
+    fn send_common(&mut self, c: &[u8; output::COMMON_SIZE]) -> Sent {
+        let r = match self.transport {
+            Transport::Usb => match self.model {
+                Model::DualSenseEdge => self.write(&output::usb_report_edge(c)),
+                Model::DualSense => self.write(&output::usb_report(c)),
+            },
             Transport::Bluetooth => {
                 let seq = self.next_seq();
                 self.write(&output::bt_report(c, seq))
             }
         };
-        if ok {
-            AtomicStats::bump(&self.shared.stats.output_reports);
+        if r == Sent::Ok {
+            bump(&self.shared.stats.output_reports);
         }
-        ok
+        r
+    }
+
+    /// The state to send now, after LED and routing adjustments.
+    fn desired(&mut self, fallback_rumble: Option<Rumble>) -> OutputState {
+        let mut desired = *lock(&self.shared.output);
+        if let Some(r) = fallback_rumble {
+            if desired.rumble == Rumble::default() {
+                desired.rumble = r;
+            }
+        }
+        if !self.leds_released {
+            // Over Bluetooth the firmware owns the LEDs during its pairing animation. Our LED
+            // fields are held back until it ends (see `flush_output`).
+            let prev = self.sent.unwrap_or_default();
+            desired.lightbar = prev.lightbar;
+            desired.player_leds = prev.player_leds;
+            desired.led_brightness = prev.led_brightness;
+        }
+        if desired.audio.is_none() && self.shared.speaker.is_active() {
+            let s = lock(&self.shared.input).latest;
+            desired.audio = Some(audio::auto_routing(s.headphones, s.mic_muted));
+        }
+        desired
+    }
+
+    /// Sends the output state if it changed. The cached state only advances on success, so a
+    /// failed write is retried.
+    fn flush_output(&mut self, fallback_rumble: Option<Rumble>) -> Sent {
+        let state = *lock(&self.shared.output);
+        let wants_leds = state.lightbar.is_some()
+            || state.player_leds.is_some()
+            || state.led_brightness.is_some();
+        if !self.leds_released && wants_leds {
+            // Release the LEDs once the sensor clock passes ~3.4 s (10.2 M ticks).
+            let ts = lock(&self.shared.input).latest.sensor_timestamp;
+            if ts >= 10_200_000 {
+                let base = self.sent.unwrap_or_default();
+                let mut c = [0u8; output::COMMON_SIZE];
+                base.encode_common(
+                    Some(&base),
+                    EncodeOptions { release_leds: true, ..self.options },
+                    &mut c,
+                );
+                let r = self.send_common(&c);
+                if r != Sent::Ok {
+                    return r;
+                }
+                self.leds_released = true;
+                if let Some(sent) = &mut self.sent {
+                    sent.lightbar = None;
+                    sent.player_leds = None;
+                    sent.led_brightness = None;
+                }
+            }
+        }
+        let desired = self.desired(fallback_rumble);
+        if self.sent == Some(desired) {
+            return Sent::Unchanged;
+        }
+        let mut c = [0u8; output::COMMON_SIZE];
+        desired.encode_common(self.sent.as_ref(), self.options, &mut c);
+        let r = self.send_common(&c);
+        if r == Sent::Ok {
+            self.sent = Some(desired);
+        }
+        r
     }
 
     fn render_block(&mut self, rate: f32) -> bool {
-        match &mut self.mixer {
+        match self.mixer.as_mut().and_then(MixerLease::get) {
             Some(m) => m.render(&mut self.block, rate),
             None => {
                 self.block = [[0.0; 2]; bt_audio::FRAMES_PER_BLOCK];
@@ -761,7 +878,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn send_haptics_block(&mut self) -> bool {
+    fn send_haptics_block(&mut self) -> Sent {
         let mut frames = [[0i8; 2]; bt_audio::FRAMES_PER_BLOCK];
         for (o, f) in frames.iter_mut().zip(self.block.iter()) {
             *o = [bt_audio::quantize(f[0]), bt_audio::quantize(f[1])];
@@ -770,22 +887,31 @@ impl<'a> Writer<'a> {
         let counter = self.counter;
         self.counter = self.counter.wrapping_add(1);
         let depth = self.shared.options.bt_buffer_depth;
-        let ok = match self.shared.speaker.next_bt_frame(&mut self.speaker_state) {
-            Some((opus, target)) => self.write(&bt_audio::speaker_report(
-                &opus,
-                target,
-                &frames,
-                seq,
-                counter,
-                depth,
-                self.shared.mic.wants_bt_stream(),
-            )),
-            None => self.write(&bt_audio::haptics_report(&frames, seq, counter, depth)),
+        let mic = self.shared.mic.wants_bt_stream();
+        let r = match self.shared.speaker.next_bt_frame(&mut self.speaker_state) {
+            Some((opus, target)) => self
+                .write(&bt_audio::speaker_report(&opus, target, &frames, seq, counter, depth, mic)),
+            None => self.write(&bt_audio::haptics_report(&frames, seq, counter, depth, mic)),
         };
-        if ok {
-            AtomicStats::bump(&self.shared.stats.haptic_blocks);
+        if r == Sent::Ok {
+            bump(&self.shared.stats.haptic_blocks);
         }
-        ok
+        r
+    }
+
+    /// Switches to rumble emulation when the USB audio device stops working.
+    fn check_audio(&mut self) {
+        if self.path == HapticsPath::UsbAudio
+            && self.audio_failed.as_ref().is_some_and(|f| f.load(Ordering::Acquire))
+        {
+            self.path = HapticsPath::RumbleFallback;
+            self.mixer = Some(MixerLease::take(&self.shared.mixer));
+            *lock(&self.shared.haptics_path) = HapticsPath::RumbleFallback;
+            let mut status = lock(&self.shared.audio_status);
+            status.speaker = false;
+            status.microphone = false;
+            status.error = Some("the USB audio device stopped working".into());
+        }
     }
 
     fn run(&mut self, stop: &AtomicBool, alive: &AtomicBool) {
@@ -794,19 +920,32 @@ impl<'a> Writer<'a> {
         );
         let tail_blocks =
             (self.shared.options.haptics_tail.as_secs_f64() / period.as_secs_f64()).ceil() as u32;
-        let notify = self.shared.haptics.notifier();
+        let notify = &self.shared.notify;
         let mut next: Option<Instant> = None;
         let mut silent_blocks = 0u32;
         let mut fallback_rumble = Rumble::default();
         while !stop.load(Ordering::Acquire) && alive.load(Ordering::Acquire) {
             let generation = notify.generation();
-            let rumble = (self.path == HapticsPath::RumbleFallback).then_some(fallback_rumble);
-            if !self.flush_output(rumble) {
-                break;
+            self.check_audio();
+
+            // Main output, at most once per OUTPUT_GAP.
+            let now = Instant::now();
+            let output_due = self.last_output.map_or(now, |t| t + OUTPUT_GAP);
+            let mut output_waiting = false;
+            if now >= output_due {
+                let rumble = (self.path == HapticsPath::RumbleFallback).then_some(fallback_rumble);
+                match self.flush_output(rumble) {
+                    Sent::Gone => break,
+                    Sent::Ok | Sent::Failed => self.last_output = Some(now),
+                    Sent::Unchanged => {}
+                }
+            } else {
+                output_waiting = true;
             }
+
             let streaming = match self.path {
                 HapticsPath::Bluetooth => {
-                    let active = self.mixer.as_ref().is_some_and(Mixer::is_active)
+                    let active = self.mixer.as_ref().is_some_and(MixerLease::is_active)
                         || self.shared.speaker.is_active()
                         || self.shared.mic.wants_bt_stream();
                     if active {
@@ -815,14 +954,19 @@ impl<'a> Writer<'a> {
                     active || (next.is_some() && silent_blocks < tail_blocks)
                 }
                 HapticsPath::RumbleFallback => {
-                    self.mixer.as_ref().is_some_and(Mixer::is_active)
+                    self.mixer.as_ref().is_some_and(MixerLease::is_active)
                         || fallback_rumble != Rumble::default()
                 }
                 _ => false,
             };
             if !streaming {
                 next = None;
-                notify.wait(generation, Duration::from_millis(100));
+                let wait = if output_waiting {
+                    output_due.saturating_duration_since(Instant::now())
+                } else {
+                    Duration::from_millis(100)
+                };
+                notify.wait(generation, wait);
                 continue;
             }
             let now = Instant::now();
@@ -832,11 +976,10 @@ impl<'a> Writer<'a> {
             }
             match self.path {
                 HapticsPath::Bluetooth => {
-                    let audible = self.render_block(bt_audio::HAPTICS_RATE as f32);
-                    if !audible {
+                    if !self.render_block(bt_audio::HAPTICS_RATE as f32) {
                         silent_blocks += 1;
                     }
-                    if !self.send_haptics_block() {
+                    if self.send_haptics_block() == Sent::Gone {
                         break;
                     }
                 }
@@ -849,13 +992,14 @@ impl<'a> Writer<'a> {
             let after = Instant::now();
             let mut n = due + period;
             if after > n + period * 3 {
-                AtomicStats::bump(&self.shared.stats.late_blocks);
+                bump(&self.shared.stats.late_blocks);
                 n = after;
             }
             next = Some(n);
         }
-        if let Some(m) = self.mixer.take() {
-            *lock(&self.shared.mixer) = Some(m);
+        if !stop.load(Ordering::Acquire) {
+            alive.store(false, Ordering::Release);
+            self.shared.input_notify.notify();
         }
     }
 }
@@ -897,5 +1041,12 @@ mod tests {
         let mut v = Vec::new();
         assert_eq!(c.read_inputs(&mut cur, &mut v), 0);
         assert!(v.is_empty());
+        c.close();
+    }
+
+    #[test]
+    fn options_builder() {
+        let o = Options::default().grab_os_input(true).usb_audio(false);
+        assert!(o.grab_os_input && !o.usb_audio);
     }
 }

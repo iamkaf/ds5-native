@@ -43,10 +43,20 @@ fn sym(h: *mut c_void, name: &str) -> *mut c_void {
 
 #[cfg(windows)]
 fn open_one(name: &str) -> Option<*mut c_void> {
-    use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    };
     let w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    // Only the application's own directory and System32 are searched, never the current
+    // directory or PATH, so an unrelated DLL cannot be planted into the game.
     // SAFETY: `w` is NUL-terminated.
-    let h = unsafe { LoadLibraryW(w.as_ptr()) };
+    let h = unsafe {
+        LoadLibraryExW(
+            w.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    };
     (!h.is_null()).then_some(h)
 }
 
