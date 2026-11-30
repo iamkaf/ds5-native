@@ -245,19 +245,43 @@ export class Twin {
       model.add(f);
     }
 
-    // Player indicator: five small lights below the touchpad.
+    // Lights around the touchpad. The model's frame wraps the pad on three sides, but on the
+    // controller only the two side slits are the lightbar; the strip below the pad is the player
+    // indicator, five lights in a row.
+    const frame = (byNode.get("defaultMaterial019_20") ?? []).find(
+      (m) => m.material.name === "Material.008",
+    );
+    this.lightbar = [];
+    if (frame) {
+      const [sides, bottom] = split(frame, [(c) => Math.abs(c.x) > 0.3 || c.y > 0.26, () => true]);
+      sides.material.name = "lightbar";
+      sides.material.color.set("#0b0c0f");
+      bottom.material.name = "touchpad-trim";
+      bottom.material.emissive?.set(0x000000);
+      bottom.material.color.set("#1d1f24");
+      this.lightbar.push(sides);
+    }
+    const bar = (byNode.get("defaultMaterial019_20") ?? []).find(
+      (m) => m.material.name === "Material.010",
+    );
+    if (bar) {
+      bar.material = bar.material.clone();
+      bar.material.name = "player-bar";
+      bar.material.emissive?.set(0x000000);
+      bar.material.color.set("#1b1d22");
+    }
     this.playerLeds = [];
-    const ledGeo = new THREE.CapsuleGeometry(0.0045, 0.012, 4, 8);
+    const ledGeo = new THREE.CapsuleGeometry(0.006, 0.026, 4, 8);
     ledGeo.rotateZ(Math.PI / 2);
     for (let k = 0; k < 5; k++) {
       const m = new THREE.MeshStandardMaterial({
         color: "#1b1d22",
-        emissive: new THREE.Color("#ffffff"),
+        emissive: new THREE.Color("#f2f0ff"),
         emissiveIntensity: 0,
         roughness: 0.4,
       });
       const led = new THREE.Mesh(ledGeo, m);
-      led.position.set((k - 2) * 0.032, 0.155, 0.292);
+      led.position.set((k - 2) * 0.05, 0.2, 0.297);
       model.add(led);
       this.playerLeds.push(led);
     }
@@ -269,20 +293,22 @@ export class Twin {
       if (!b) continue;
       b.group.traverse((o) => {
         if (o.isMesh && o.material.name === "Material.002") {
+          // A thin glossy shell over the printed symbols. Not physical transmission: three.js
+          // leaves transparent layers (the symbols) out of what transmission can see through.
           o.material = new THREE.MeshPhysicalMaterial({
             name: "clear-cap",
-            color: "#f1f4f8",
+            color: "#ffffff",
             metalness: 0,
-            roughness: 0.08,
-            transmission: 0.92,
-            thickness: 0.035,
-            ior: 1.49,
-            attenuationColor: new THREE.Color("#c7cfd9"),
-            attenuationDistance: 0.12,
+            roughness: 0.04,
+            transparent: true,
+            opacity: 0.22,
+            depthWrite: false,
             clearcoat: 1,
-            clearcoatRoughness: 0.05,
+            clearcoatRoughness: 0.03,
+            envMapIntensity: 1.5,
             emissive: new THREE.Color(0, 0, 0),
           });
+          o.renderOrder = 5;
         }
       });
       b.mats = [];

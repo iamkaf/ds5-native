@@ -170,12 +170,17 @@ export class Stage {
     this.bloomComposer = new EffectComposer(renderer);
     this.bloomComposer.renderToScreen = false;
     this.bloomComposer.addPass(render);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.6, 0.3, 0);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.35, 0.12, 0);
     this.bloomComposer.addPass(this.bloom);
     const mix = new ShaderPass(new THREE.ShaderMaterial(MIX_SHADER), "baseTexture");
     mix.uniforms.bloomTexture.value = this.bloomComposer.renderTarget2.texture;
     mix.needsSwap = true;
-    this.composer = new EffectComposer(renderer);
+    // Post-processing renders off-screen, where the canvas's own antialiasing does not apply, so the
+    // main pass gets a multisampled target of its own.
+    this.composer = new EffectComposer(
+      renderer,
+      new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType }),
+    );
     this.composer.addPass(new RenderPass(scene, this.camera));
     this.composer.addPass(mix);
     this.composer.addPass(new OutputPass());
@@ -291,15 +296,11 @@ export class Stage {
     twin.model.traverse((o) => {
       if (!o.isMesh) return;
       const m = o.material;
-      // The lightbar: the two emissive materials around the touchpad.
-      if (
-        (m.name === "Material.008" || m.name === "Material.010") &&
-        !this.lightbarMats.includes(m)
-      ) {
-        m.color.set("#0b0c0f");
-        this.lightbarMats.push(m);
+      if (m.name === "lightbar") {
+        o.userData.glow = true;
+        if (!this.lightbarMats.includes(m)) this.lightbarMats.push(m);
       }
-      m.envMapIntensity = 0.4;
+      if (m.name !== "clear-cap") m.envMapIntensity = 0.4;
     });
     this.shake.add(twin.model);
     this.setLightbar([47, 111, 235]);
@@ -576,7 +577,7 @@ export class Stage {
 
     const lightbar = glow(this.lightbarColor, LIGHT + flash * 3);
     for (const m of this.lightbarMats) m.emissiveIntensity = lightbar;
-    this.bloom.strength = 0.6 + Math.min(0.6, flash * 0.4);
+    this.bloom.strength = 0.35 + Math.min(0.4, flash * 0.3);
     this.#renderBloom();
     this.composer.render();
   }
