@@ -131,9 +131,10 @@ For a program that can carry neither Rust's standard library nor a library loade
 (a game on a floppy disk, firmware), [`freestanding/ds5p.h`](https://github.com/iamkaf/ds5-native/blob/main/freestanding/ds5p.h)
 and `ds5p.c` are the protocol in C with no OS calls, no allocation, no floating point and no C
 library: the input report read, the trigger effects, the output report written, the Bluetooth
-CRC and haptics reports, the calibration and firmware feature reports, and the I/O-free
-`Session`, with the haptics block handed in where the crate's mixer would make it. Your program
-finds the device, moves the bytes and makes the haptic signal. Copy the two files; they are
+CRC and haptics reports, the USB audio stream's layout with 3 kHz haptics upsampled into it,
+the calibration and firmware feature reports, and the I/O-free `Session`, with the haptics block
+handed in where the crate's mixer would make it. Your program finds the device, moves the bytes
+(over USB, the haptics to the controller's sound card) and makes the haptic signal. Copy the two files; they are
 about 5 KB of x86-64 code, less when the linker drops what you never call.
 
 ```c
@@ -153,7 +154,8 @@ while ((n = ds5p_poll(&s, report))) hid_write(report, n);
 It writes what the crate writes, byte for byte: `cargo test --test freestanding` builds it with
 the system's C compiler and compares about 190,000 answers with the crate's, among them every
 trigger effect's parameters, random input and output reports, every 16-bit sample's
-quantization, and whole sessions with lights, rumble and haptics streams.
+quantization, upsampling to several device rates, and whole sessions with lights, rumble and
+haptics streams.
 
 ## Platform setup
 

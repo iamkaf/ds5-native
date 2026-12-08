@@ -10,6 +10,7 @@ pub mod feature;
 pub mod input;
 pub mod output;
 pub mod trigger;
+pub mod usb_audio;
 
 pub use feature::{Calibration, FirmwareInfo, MacAddress};
 pub use input::{Battery, Buttons, ChargeState, InputState, Stick, Touch, TriggerStatus};

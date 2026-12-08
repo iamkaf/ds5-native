@@ -359,6 +359,33 @@ void ds5p_haptics_report(const int8_t frames[2 * DS5P_BLOCK], uint8_t seq, uint8
     ds5p_seal(DS5P_SEED_OUTPUT, r, DS5P_HAPTICS_REPORT);
 }
 
+/* ---- usb_audio.rs ---- */
+
+void ds5p_upsampler_init(struct ds5p_upsampler *u, uint32_t rate)
+{
+    u->rate = rate > DS5P_UPSAMPLE_MAX ? DS5P_UPSAMPLE_MAX : rate;
+    u->phase = 0;
+    u->last[0] = u->last[1] = 0;
+}
+
+uint32_t ds5p_upsample(struct ds5p_upsampler *u, const int16_t *in, uint32_t n, int16_t *out)
+{
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        int16_t f[2] = { in ? in[2 * i] : 0, in ? in[2 * i + 1] : 0 };
+        while (u->phase < u->rate) {
+            int32_t t = (int32_t)((u->phase << 15) / u->rate);   /* the way from last to f, in 15 bits */
+            int16_t *o = out + DS5P_USB_CHANNELS * k++;
+            for (int c = 0; c < DS5P_USB_CHANNELS; c++) o[c] = 0;
+            for (int c = 0; c < 2; c++) o[DS5P_USB_HAPTICS + c] = (int16_t)(u->last[c] + (f[c] - u->last[c]) * t / 32768);
+            u->phase += DS5P_HAPTICS_RATE;
+        }
+        u->phase -= u->rate;
+        u->last[0] = f[0], u->last[1] = f[1];
+    }
+    return k;
+}
+
 /* ---- feature.rs ---- */
 
 void ds5p_calibration_init(struct ds5p_calibration *c)
@@ -421,6 +448,7 @@ void ds5p_resend(struct ds5p_session *s) { s->has_sent = 0; }
 int ds5p_tick(struct ds5p_session *s, const int16_t frames[2 * DS5P_BLOCK], int active, int playing)
 {
     int i;
+    if (s->external && !s->bt) return 0;            /* USB: the host plays them */
     if (!s->bt) {                                   /* USB: the rumble fallback */
         uint32_t peak[2] = { 0, 0 };
         for (i = 0; i < 2 * DS5P_BLOCK; i++) {
@@ -499,7 +527,7 @@ uint32_t ds5p_poll(struct ds5p_session *s, uint8_t *r)
         return ds5p__wrap(s, c, r);
     }
     desired = s->out;
-    if (!s->bt && !desired.low && !desired.high) desired.low = s->fb_low, desired.high = s->fb_high;
+    if (!s->bt && !s->external && !desired.low && !desired.high) desired.low = s->fb_low, desired.high = s->fb_high;
     if (!s->released) ds5p__lights(&desired, &base);
     ds5p__tidy(&desired);
     if (s->has_sent && ds5p__same_output(&s->sent, &desired)) return 0;

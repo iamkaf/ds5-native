@@ -174,6 +174,12 @@ with a 10 ms buffer. Both measured 92-96 ms onset, so the controller itself buff
 audio. WASAPI exclusive mode at the device's minimum period produced chopped, stretched output
 on firmware 06.30, so it is not used.
 
+`protocol::usb_audio` names the layout, and its `Upsampler` plays 3 kHz haptics, as Bluetooth's
+blocks carry them, into the actuators' channels at whatever rate the device was opened at, by
+straight lines between frames, for a host that makes its haptics at 3 kHz and has opened the
+device itself (with `SessionHaptics::External`, so the session sends no rumble for them). The
+freestanding C layer has the same, `ds5p_upsample`, with the session's `external`.
+
 The microphone is 2-channel 48 kHz S16 capture on the same card. With ALSA, capture has to
 be started explicitly (`snd_pcm_start`): `snd_pcm_set_params` sets the start threshold to the
 whole buffer, which one-period reads never reach.

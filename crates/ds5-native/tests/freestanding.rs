@@ -16,12 +16,13 @@ use ds5_native::haptics::{Frame, RenderContext, Source, Status};
 use ds5_native::protocol::bt_audio::{self, BufferDepth};
 use ds5_native::protocol::input::{self, InputError};
 use ds5_native::protocol::output::{self, EncodeOptions};
+use ds5_native::protocol::usb_audio::{self, Upsampler};
 use ds5_native::protocol::{
     AudioConfig, AudioOutput, Calibration, ChargeState, FirmwareInfo, LedBrightness, MicInput,
     MuteLed, OutputState, PlayerLeds, PowerReduction, Rgb, Rumble, TriggerBlock, TriggerEffect,
     crc,
 };
-use ds5_native::session::{Poll, Session};
+use ds5_native::session::{Poll, Session, SessionHaptics};
 use ds5_native::{Model, Transport};
 
 fn root() -> PathBuf {
@@ -475,6 +476,29 @@ fn haptics(c: &mut Cases, r: &mut Rng) {
     }
 }
 
+fn upsamples(c: &mut Cases, r: &mut Rng) {
+    for rate in [usb_audio::RATE, 44_100, 96_000, 8_000, 3_000, 1_000, 47_999, 0, 200_000] {
+        let mut u = Upsampler::new(rate);
+        c.exact(format!("unew {rate}"), ".".into());
+        for _ in 0..60 {
+            let n = r.below(80) as usize;
+            let silent = r.chance(5);
+            let peak = [32767, 3000, 300][r.below(3) as usize];
+            let frames: Vec<[i16; 2]> = (0..n)
+                .map(|_| {
+                    let mut v = || (r.below(2 * peak + 1) as i32 - peak as i32) as i16;
+                    if silent { [0, 0] } else { [v(), v()] }
+                })
+                .collect();
+            let mut out = Vec::new();
+            u.push(&frames, |f| out.extend(f.iter().flat_map(|s| s.to_le_bytes())));
+            let bytes: Vec<u8> = frames.iter().flatten().flat_map(|s| s.to_le_bytes()).collect();
+            let ask = if silent { format!("up {n} -") } else { format!("up {n} {}", hex(&bytes)) };
+            c.exact(ask, hex(&out));
+        }
+    }
+}
+
 fn features(c: &mut Cases, r: &mut Rng) {
     for _ in 0..2000 {
         let mut f: Vec<u8> = (0..41).map(|_| r.byte()).collect();
@@ -577,6 +601,11 @@ fn session(c: &mut Cases, r: &mut Rng, bt: bool) {
         s.set_model(Model::DualSenseEdge);
     }
     c.exact(format!("snew {} {}", bt as u8, edge as u8), ".".into());
+    if !bt && r.chance(3) {
+        // The host plays the haptics on the USB audio device itself.
+        s.set_haptics_mode(SessionHaptics::External);
+        c.exact("sext 1".into(), ".".into());
+    }
     if r.chance(2) {
         let d = [0x10u8, 0x20, 0x40][r.below(3) as usize];
         s.set_buffer_depth(BufferDepth::Raw(d));
@@ -655,6 +684,7 @@ fn freestanding_matches_the_crate() {
     encodes(&mut c, &mut r);
     haptics(&mut c, &mut r);
     features(&mut c, &mut r);
+    upsamples(&mut c, &mut r);
     for k in 0..60 {
         session(&mut c, &mut r, k % 2 == 0);
     }

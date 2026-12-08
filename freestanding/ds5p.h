@@ -13,10 +13,11 @@
    triggers, motion, touch, battery), the adaptive trigger effects, the
    output report written (rumble, triggers, lightbar, player LEDs, mute
    LED, audio routing, power), the Bluetooth haptics report (3 kHz PCM),
-   the calibration and firmware feature reports, and a session that sends
-   only what changed, holds the lights back while a Bluetooth controller
-   plays its pairing animation, and streams haptics blocks. Not here: the
-   mixer and the effects (haptics/), audio devices, Opus, and discovery. */
+   the USB audio stream's layout and 3 kHz haptics upsampled into it, the
+   calibration and firmware feature reports, and a session that sends only
+   what changed, holds the lights back while a Bluetooth controller plays
+   its pairing animation, and streams haptics blocks. Not here: the mixer
+   and the effects (haptics/), opening audio devices, Opus, and discovery. */
 
 #ifndef DS5P_H
 #define DS5P_H
@@ -201,6 +202,36 @@ int8_t ds5p_quantize(int16_t s);
 void ds5p_haptics_report(const int8_t frames[2 * DS5P_BLOCK], uint8_t seq, uint8_t counter, uint8_t depth,
                          int mic, uint8_t report[DS5P_HAPTICS_REPORT]);
 
+/* ---- haptics over USB (usb_audio.rs) ---- */
+
+/* Over USB the controller is also a sound card: 48 kHz, four channels of
+   signed 16-bit PCM, eight bytes a frame, the speaker and the headphone
+   jack's left and right, then the left grip's actuator and the right's. A
+   host plays haptics there itself, with the session's external set so
+   that it sends no rumble for them. */
+#define DS5P_USB_RATE     48000
+#define DS5P_USB_CHANNELS 4
+#define DS5P_USB_HAPTICS  2        /* the left actuator's channel, from 0; the right's is the next */
+#define DS5P_USB_FRAME    8        /* bytes a frame */
+#define DS5P_UPSAMPLE_MAX 131071   /* the highest device rate an upsampler takes */
+
+/* 3 kHz frames, as Bluetooth carries them, as frames of a device's rate,
+   by straight lines between them: each input frame is reached one input
+   frame late, so a stream fed block by block is continuous. */
+struct ds5p_upsampler {
+    uint32_t rate, phase;
+    int16_t  last[2];
+};
+
+/* From silence, to a device of rate frames a second (above
+   DS5P_UPSAMPLE_MAX taken as it). */
+void ds5p_upsampler_init(struct ds5p_upsampler *u, uint32_t rate);
+/* n frames at 3 kHz, the left actuator then the right (in 0: n frames of
+   silence), into out as frames of DS5P_USB_CHANNELS at the device's rate:
+   0 on the speaker's channels, the actuators on DS5P_USB_HAPTICS and the
+   next. Returns how many; out holds n * rate / 3000 + 1 frames at least. */
+uint32_t ds5p_upsample(struct ds5p_upsampler *u, const int16_t *in, uint32_t n, int16_t *out);
+
 /* ---- feature reports (feature.rs) ---- */
 
 /* Read 0x05 (41 bytes) and 0x20 (64) after opening, the ID in the
@@ -235,7 +266,9 @@ int32_t ds5p_firmware(const uint8_t *report, uint32_t n);
    and each haptics block until it returns 0, writing each report it makes.
    Bluetooth streams haptics, one block each 32 frames of time while it
    streams (ds5p_tick); USB plays them as rumble instead, each block's peak
-   on its side. */
+   on its side, unless the host plays them on the controller's audio device
+   (external, as Rust's SessionHaptics::External): then ds5p_tick does
+   nothing, and the rumble is only what out asks for. */
 struct ds5p_session {
     struct ds5p_output out;        /* what the program wants: change it freely */
     struct ds5p_output sent;       /* what the controller was last sent */
@@ -245,6 +278,7 @@ struct ds5p_session {
     uint8_t  has_sent, released;   /* sent holds something; the lights are taken over */
     uint8_t  seq, counter, streaming, pending;
     uint8_t  fb_low, fb_high;      /* USB: the last block's rumble */
+    uint8_t  external;             /* USB: the host plays the haptics (DS5P_USB_*); 0 unless set */
     uint32_t timestamp;            /* the last input's motion clock */
     uint32_t silent, tail;         /* blocks with nothing playing so far; after how many it stops (24) */
     int16_t  block[2 * DS5P_BLOCK];

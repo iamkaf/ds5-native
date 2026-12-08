@@ -9,9 +9,12 @@
      usb EDGE HEX | bt SEQ HEX  a common block wrapped
      hap SEQ COUNTER DEPTH MIC HEX   the haptics report of 64 samples
      q S                        ds5p_quantize
+     unew RATE                  a new upsampler: "."
+     up N HEX|-                 N frames at 3 kHz (4N bytes of 16-bit samples, or silence) upsampled:
+                                the frames out as bytes, or "-"
      cal HEX RAW                "err", or the gyro's and the accelerometer's three axes for RAW
      fw HEX                     the update version, or -1
-     snew BT EDGE | sdepth D | sfw HEX | sout STATE | sin TIMESTAMP | sresend
+     snew BT EDGE | sdepth D | sext ON | sfw HEX | sout STATE | sin TIMESTAMP | sresend
                                 the session: each answers "."
      stick ACTIVE PLAYING HEX|- a block's time (128 bytes of 16-bit samples): "t" and ds5p_tick's
      sdrain                     every report ds5p_poll makes, on one line, or "-"
@@ -60,8 +63,11 @@ int main(void)
 {
     static char line[1 << 16];
     static uint8_t b[1 << 15];
+    static int16_t up[1 << 16];
     struct ds5p_session s;
+    struct ds5p_upsampler u;
     ds5p_session_init(&s, 0, 0);
+    ds5p_upsampler_init(&u, DS5P_USB_RATE);
     while (fgets(line, sizeof line, stdin)) {
         char *c = strtok(line, " \n");
         if (!c) continue;
@@ -151,6 +157,22 @@ int main(void)
             put(b, DS5P_HAPTICS_REPORT), printf("\n");
         } else if (!strcmp(c, "q")) {
             printf("%d\n", ds5p_quantize((int16_t)num()));
+        } else if (!strcmp(c, "unew")) {
+            ds5p_upsampler_init(&u, (uint32_t)strtoul(tok(), 0, 0));
+            printf(".\n");
+        } else if (!strcmp(c, "up")) {
+            uint32_t n = (uint32_t)num();
+            char *h = tok();
+            int16_t f[2 * 512];
+            int has = strcmp(h, "-") != 0;
+            if (has) {
+                hex(h, b);
+                for (uint32_t i = 0; i < 2 * n; i++) f[i] = (int16_t)(b[2 * i] | b[2 * i + 1] << 8);
+            }
+            uint32_t k = ds5p_upsample(&u, has ? f : 0, n, up);
+            if (!k) printf("-");
+            for (uint32_t i = 0; i < k * DS5P_USB_CHANNELS; i++) printf("%02x%02x", up[i] & 255, (uint16_t)up[i] >> 8);
+            printf("\n");
         } else if (!strcmp(c, "cal")) {
             uint32_t n = hex(tok(), b);
             int16_t raw = (int16_t)num();
@@ -170,6 +192,9 @@ int main(void)
             printf(".\n");
         } else if (!strcmp(c, "sdepth")) {
             s.depth = (uint8_t)num();
+            printf(".\n");
+        } else if (!strcmp(c, "sext")) {
+            s.external = (uint8_t)num();
             printf(".\n");
         } else if (!strcmp(c, "sfw")) {
             uint32_t n = hex(tok(), b);
