@@ -125,6 +125,36 @@ The engine is also available through a C ABI, which the other bindings build on:
 | C# (.NET 8+) | [`bindings/csharp`](https://github.com/iamkaf/ds5-native/tree/main/bindings/csharp), also zipped in each release | [C#](https://iamkaf.github.io/ds5-native/csharp.html) |
 | JavaScript (browser) | `npm install ds5-native` | [Web](https://iamkaf.github.io/ds5-native/web.html) |
 
+### Freestanding C
+
+For a program that can carry neither Rust's standard library nor a library loaded at run time
+(a game on a floppy disk, firmware), [`freestanding/ds5p.h`](https://github.com/iamkaf/ds5-native/blob/main/freestanding/ds5p.h)
+and `ds5p.c` are the protocol in C with no OS calls, no allocation, no floating point and no C
+library: the input report read, the trigger effects, the output report written, the Bluetooth
+CRC and haptics reports, the calibration and firmware feature reports, and the I/O-free
+`Session`, with the haptics block handed in where the crate's mixer would make it. Your program
+finds the device, moves the bytes and makes the haptic signal. Copy the two files; they are
+about 5 KB of x86-64 code, less when the linker drops what you never call.
+
+```c
+struct ds5p_session s;
+struct ds5p_input in;
+uint8_t report[547];
+uint32_t n;
+
+ds5p_session_init(&s, bluetooth, 0);
+if (ds5p_parse(buf, got, &in) == DS5P_OK) ds5p_session_input(&s, &in);
+s.out.own |= DS5P_OWN_LIGHTBAR;
+s.out.r = 255, s.out.g = 80, s.out.b = 0;
+ds5p_trigger_weapon(s.out.right, 4, 6, 6);
+while ((n = ds5p_poll(&s, report))) hid_write(report, n);
+```
+
+It writes what the crate writes, byte for byte: `cargo test --test freestanding` builds it with
+the system's C compiler and compares about 190,000 answers with the crate's, among them every
+trigger effect's parameters, random input and output reports, every 16-bit sample's
+quantization, and whole sessions with lights, rumble and haptics streams.
+
 ## Platform setup
 
 **Linux.** The library uses `/dev/hidraw*`. Most desktops grant the logged-in user access to
