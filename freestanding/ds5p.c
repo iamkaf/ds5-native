@@ -1,5 +1,6 @@
 /* ds5p.c: the DualSense's protocol in freestanding C (ds5p.h). Each part
-   follows its Rust file, named above it, line for line where it can. */
+   follows its Rust file, named above it, line for line where it can. Its
+   own names begin ds5p__, so a program may include this file whole. */
 
 #include "ds5p.h"
 
@@ -8,13 +9,13 @@ int ds5p_is_dualsense(uint16_t vendor, uint16_t product)
     return vendor == DS5P_VENDOR && (product == DS5P_DUALSENSE || product == DS5P_EDGE);
 }
 
-static void put16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8); }
-static int16_t le16(const uint8_t *p) { return (int16_t)(p[0] | p[1] << 8); }
-static uint32_t le32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+static void ds5p__put16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8); }
+static int16_t ds5p__le16(const uint8_t *p) { return (int16_t)(p[0] | p[1] << 8); }
+static uint32_t ds5p__le32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
 /* ---- crc.rs: bit by bit, which is a kilobyte smaller than its table ---- */
 
-static uint32_t crc_update(uint32_t crc, const uint8_t *p, uint32_t n)
+static uint32_t ds5p__crc_update(uint32_t crc, const uint8_t *p, uint32_t n)
 {
     while (n--) {
         crc ^= *p++;
@@ -25,24 +26,24 @@ static uint32_t crc_update(uint32_t crc, const uint8_t *p, uint32_t n)
 
 uint32_t ds5p_crc32(uint8_t seed, const uint8_t *p, uint32_t n)
 {
-    return ~crc_update(crc_update(~0u, &seed, 1), p, n);
+    return ~ds5p__crc_update(ds5p__crc_update(~0u, &seed, 1), p, n);
 }
 
 void ds5p_seal(uint8_t seed, uint8_t *report, uint32_t n)
 {
     uint32_t crc = ds5p_crc32(seed, report, n - 4);
-    put16(report + n - 4, crc);
-    put16(report + n - 2, crc >> 16);
+    ds5p__put16(report + n - 4, crc);
+    ds5p__put16(report + n - 2, crc >> 16);
 }
 
 int ds5p_verify(uint8_t seed, const uint8_t *report, uint32_t n)
 {
-    return n >= 5 && ds5p_crc32(seed, report, n - 4) == le32(report + n - 4);
+    return n >= 5 && ds5p_crc32(seed, report, n - 4) == ds5p__le32(report + n - 4);
 }
 
 /* ---- input.rs ---- */
 
-static uint32_t buttons(uint8_t b0, uint8_t b1, uint8_t b2)
+static uint32_t ds5p__buttons(uint8_t b0, uint8_t b1, uint8_t b2)
 {
     static const uint8_t hat[8] = { 1, 1 | 2, 2, 4 | 2, 4, 4 | 8, 8, 1 | 8 };   /* up, right, down, left */
     uint32_t out = (b0 >> 4) | (uint32_t)b1 << 4 | (uint32_t)(b2 & 7) << 12 | (uint32_t)(b2 >> 4) << 19;
@@ -50,7 +51,7 @@ static uint32_t buttons(uint8_t b0, uint8_t b1, uint8_t b2)
     return out;
 }
 
-static void touch(const uint8_t *b, struct ds5p_touch *t)
+static void ds5p__touch(const uint8_t *b, struct ds5p_touch *t)
 {
     t->active = !(b[0] & 0x80);
     t->id = b[0] & 0x7f;
@@ -58,18 +59,18 @@ static void touch(const uint8_t *b, struct ds5p_touch *t)
     t->y = (uint16_t)(b[2] >> 4 | b[3] << 4);
 }
 
-static void payload(const uint8_t *p, struct ds5p_input *s)
+static void ds5p__payload(const uint8_t *p, struct ds5p_input *s)
 {
     uint8_t level = p[52] & 15, state = p[52] >> 4;
     s->lx = p[0], s->ly = p[1], s->rx = p[2], s->ry = p[3];
     s->l2 = p[4], s->r2 = p[5];
     s->counter = p[6];
-    s->buttons = buttons(p[7], p[8], p[9]);
+    s->buttons = ds5p__buttons(p[7], p[8], p[9]);
     s->full = 1;
-    for (int i = 0; i < 3; i++) s->gyro[i] = le16(p + 15 + 2 * i), s->accel[i] = le16(p + 21 + 2 * i);
-    s->timestamp = le32(p + 27);
-    touch(p + 32, &s->touch[0]);
-    touch(p + 36, &s->touch[1]);
+    for (int i = 0; i < 3; i++) s->gyro[i] = ds5p__le16(p + 15 + 2 * i), s->accel[i] = ds5p__le16(p + 21 + 2 * i);
+    s->timestamp = ds5p__le32(p + 27);
+    ds5p__touch(p + 32, &s->touch[0]);
+    ds5p__touch(p + 36, &s->touch[1]);
     s->trigger_status[0] = p[41], s->trigger_status[1] = p[42];
     s->charge_raw = state;
     s->charge = state <= 2 ? state : state == 10 || state == 11 || state == 15 ? DS5P_CHARGE_ERROR
@@ -86,18 +87,18 @@ int ds5p_parse(const uint8_t *r, uint32_t n, struct ds5p_input *s)
     if (r[0] == 0x31 && n >= DS5P_INPUT_BT) {
         if (!ds5p_verify(DS5P_SEED_INPUT, r, DS5P_INPUT_BT)) return DS5P_BADCRC;
         if (r[1] & 2) return DS5P_MICAUDIO;
-        payload(r + 2, s);
+        ds5p__payload(r + 2, s);
         return DS5P_OK;
     }
     if (r[0] == 0x01 && n >= DS5P_INPUT_USB) {
-        payload(r + 1, s);
+        ds5p__payload(r + 1, s);
         return DS5P_OK;
     }
     if (r[0] == 0x01 && n >= DS5P_INPUT_REDUCED) {
         const uint8_t *p = r + 1;
         *s = (struct ds5p_input){ 0 };
         s->lx = p[0], s->ly = p[1], s->rx = p[2], s->ry = p[3];
-        s->buttons = buttons(p[4], p[5], p[6] & 3);
+        s->buttons = ds5p__buttons(p[4], p[5], p[6] & 3);
         s->counter = p[6] >> 2;
         s->l2 = p[7], s->r2 = p[8];
         return DS5P_OK;
@@ -107,15 +108,15 @@ int ds5p_parse(const uint8_t *r, uint32_t n, struct ds5p_input *s)
 
 /* ---- trigger.rs ---- */
 
-#define MODE_OFF       0x05
-#define MODE_FEEDBACK  0x21
-#define MODE_BOW       0x22
-#define MODE_GALLOPING 0x23
-#define MODE_WEAPON    0x25
-#define MODE_VIBRATION 0x26
-#define MODE_MACHINE   0x27
+#define DS5P__MODE_OFF       0x05
+#define DS5P__MODE_FEEDBACK  0x21
+#define DS5P__MODE_BOW       0x22
+#define DS5P__MODE_GALLOPING 0x23
+#define DS5P__MODE_WEAPON    0x25
+#define DS5P__MODE_VIBRATION 0x26
+#define DS5P__MODE_MACHINE   0x27
 
-static void block(uint8_t out[DS5P_TRIGGER], uint8_t mode)
+static void ds5p__block(uint8_t out[DS5P_TRIGGER], uint8_t mode)
 {
     for (int i = 0; i < DS5P_TRIGGER; i++) out[i] = 0;
     out[0] = mode;
@@ -123,11 +124,11 @@ static void block(uint8_t out[DS5P_TRIGGER], uint8_t mode)
 
 int ds5p_trigger_off(uint8_t out[DS5P_TRIGGER])
 {
-    block(out, MODE_OFF);
+    ds5p__block(out, DS5P__MODE_OFF);
     return 0;
 }
 
-static int zones(uint8_t out[DS5P_TRIGGER], const uint8_t z[10], uint8_t mode)
+static int ds5p__zones(uint8_t out[DS5P_TRIGGER], const uint8_t z[10], uint8_t mode)
 {
     uint32_t active = 0, values = 0;
     for (int i = 0; i < 10; i++)
@@ -135,16 +136,16 @@ static int zones(uint8_t out[DS5P_TRIGGER], const uint8_t z[10], uint8_t mode)
     for (int i = 0; i < 10; i++)
         if (z[i]) active |= 1u << i, values |= (uint32_t)((z[i] - 1) & 7) << 3 * i;
     if (!active) return ds5p_trigger_off(out);
-    block(out, mode);
-    put16(out + 1, active);
-    put16(out + 3, values);
-    put16(out + 5, values >> 16);
+    ds5p__block(out, mode);
+    ds5p__put16(out + 1, active);
+    ds5p__put16(out + 3, values);
+    ds5p__put16(out + 5, values >> 16);
     return 0;
 }
 
-static void start_stop(uint8_t *out, uint8_t start, uint8_t end) { put16(out, 1u << start | 1u << end); }
+static void ds5p__start_stop(uint8_t *out, uint8_t start, uint8_t end) { ds5p__put16(out, 1u << start | 1u << end); }
 
-static void fill(uint8_t z[10], uint8_t from, uint8_t v)
+static void ds5p__fill(uint8_t z[10], uint8_t from, uint8_t v)
 {
     for (int i = 0; i < 10; i++) z[i] = i >= from ? v : 0;
 }
@@ -153,26 +154,26 @@ int ds5p_trigger_feedback(uint8_t out[DS5P_TRIGGER], uint8_t start, uint8_t stre
 {
     uint8_t z[10];
     if (start > 9 || strength > 8) return -1;
-    fill(z, start, strength);
-    return zones(out, z, MODE_FEEDBACK);
+    ds5p__fill(z, start, strength);
+    return ds5p__zones(out, z, DS5P__MODE_FEEDBACK);
 }
 
 int ds5p_trigger_weapon(uint8_t out[DS5P_TRIGGER], uint8_t start, uint8_t end, uint8_t strength)
 {
     if (start < 2 || start > 7 || end <= start || end > 8 || strength > 8) return -1;
     if (!strength) return ds5p_trigger_off(out);
-    block(out, MODE_WEAPON);
-    start_stop(out + 1, start, end);
+    ds5p__block(out, DS5P__MODE_WEAPON);
+    ds5p__start_stop(out + 1, start, end);
     out[3] = strength - 1;
     return 0;
 }
 
-static int vibrate(uint8_t out[DS5P_TRIGGER], const uint8_t z[10], uint8_t frequency)
+static int ds5p__vibrate(uint8_t out[DS5P_TRIGGER], const uint8_t z[10], uint8_t frequency)
 {
     uint8_t b[DS5P_TRIGGER];
-    if (zones(b, z, MODE_VIBRATION)) return -1;
+    if (ds5p__zones(b, z, DS5P__MODE_VIBRATION)) return -1;
     if (!frequency) return ds5p_trigger_off(out);
-    if (b[0] == MODE_VIBRATION) b[9] = frequency;
+    if (b[0] == DS5P__MODE_VIBRATION) b[9] = frequency;
     for (int i = 0; i < DS5P_TRIGGER; i++) out[i] = b[i];
     return 0;
 }
@@ -181,13 +182,13 @@ int ds5p_trigger_vibration(uint8_t out[DS5P_TRIGGER], uint8_t start, uint8_t amp
 {
     uint8_t z[10];
     if (start > 9 || amplitude > 8) return -1;
-    fill(z, start, amplitude);
-    return vibrate(out, z, frequency);
+    ds5p__fill(z, start, amplitude);
+    return ds5p__vibrate(out, z, frequency);
 }
 
 int ds5p_trigger_multi_feedback(uint8_t out[DS5P_TRIGGER], const uint8_t z[10])
 {
-    return zones(out, z, MODE_FEEDBACK);
+    return ds5p__zones(out, z, DS5P__MODE_FEEDBACK);
 }
 
 /* Rust ramps in f32 and rounds half away from zero; the ramp's values are
@@ -204,21 +205,21 @@ int ds5p_trigger_slope(uint8_t out[DS5P_TRIGGER], uint8_t start, uint8_t end, ui
     for (int i = 0; i < 10; i++)
         z[i] = i < start ? 0 : i > end ? end_strength
                                        : (uint8_t)((2 * (start_strength * n + d * (i - start)) + n) / (2 * n));
-    return zones(out, z, MODE_FEEDBACK);
+    return ds5p__zones(out, z, DS5P__MODE_FEEDBACK);
 }
 
 int ds5p_trigger_multi_vibration(uint8_t out[DS5P_TRIGGER], uint8_t frequency, const uint8_t amplitude[10])
 {
-    return vibrate(out, amplitude, frequency);
+    return ds5p__vibrate(out, amplitude, frequency);
 }
 
 int ds5p_trigger_bow(uint8_t out[DS5P_TRIGGER], uint8_t start, uint8_t end, uint8_t strength, uint8_t snap)
 {
     if (start > 7 || end <= start || end > 8 || strength > 8 || snap > 8) return -1;
     if (!strength || !snap) return ds5p_trigger_off(out);
-    block(out, MODE_BOW);
-    start_stop(out + 1, start, end);
-    put16(out + 3, (uint32_t)(((strength - 1) & 7) | ((snap - 1) & 7) << 3));
+    ds5p__block(out, DS5P__MODE_BOW);
+    ds5p__start_stop(out + 1, start, end);
+    ds5p__put16(out + 3, (uint32_t)(((strength - 1) & 7) | ((snap - 1) & 7) << 3));
     return 0;
 }
 
@@ -228,8 +229,8 @@ int ds5p_trigger_galloping(uint8_t out[DS5P_TRIGGER], uint8_t start, uint8_t end
     if (start > 8 || end <= start || end > 9 || first_foot > 6 || second_foot <= first_foot || second_foot > 7)
         return -1;
     if (!frequency) return ds5p_trigger_off(out);
-    block(out, MODE_GALLOPING);
-    start_stop(out + 1, start, end);
+    ds5p__block(out, DS5P__MODE_GALLOPING);
+    ds5p__start_stop(out + 1, start, end);
     out[3] = (uint8_t)((second_foot & 7) | (first_foot & 7) << 3);
     out[4] = frequency;
     return 0;
@@ -240,8 +241,8 @@ int ds5p_trigger_machine(uint8_t out[DS5P_TRIGGER], uint8_t start, uint8_t end, 
 {
     if (start > 8 || end <= start || end > 9 || amplitude_a > 7 || amplitude_b > 7) return -1;
     if (!frequency) return ds5p_trigger_off(out);
-    block(out, MODE_MACHINE);
-    start_stop(out + 1, start, end);
+    ds5p__block(out, DS5P__MODE_MACHINE);
+    ds5p__start_stop(out + 1, start, end);
     out[3] = (uint8_t)((amplitude_a & 7) | (amplitude_b & 7) << 3);
     out[4] = frequency;
     out[5] = period;
@@ -257,15 +258,15 @@ void ds5p_output_init(struct ds5p_output *o)
     ds5p_trigger_off(o->right);
 }
 
-static int same(const uint8_t *a, const uint8_t *b, int n)
+static int ds5p__same(const uint8_t *a, const uint8_t *b, int n)
 {
     while (n--)
         if (*a++ != *b++) return 0;
     return 1;
 }
 
-/* Group g is owned by now, and is new: Rust's owned(). */
-static int owned(const struct ds5p_output *now, const struct ds5p_output *prev, uint8_t g, int differ)
+/* Group g is owned by now, and is new: Rust's ds5p__owned(). */
+static int ds5p__owned(const struct ds5p_output *now, const struct ds5p_output *prev, uint8_t g, int differ)
 {
     return now->own & g && (!prev || !(prev->own & g) || differ);
 }
@@ -300,18 +301,18 @@ void ds5p_encode(const struct ds5p_output *now, const struct ds5p_output *prev, 
         c[37] = now->preamp & 7;
         if (now->mic_muted) c[9] |= 0x10;
     }
-    if (owned(now, prev, DS5P_OWN_MUTE, p->mute != now->mute)) c[1] |= 0x01;
+    if (ds5p__owned(now, prev, DS5P_OWN_MUTE, p->mute != now->mute)) c[1] |= 0x01;
     c[8] = now->own & DS5P_OWN_MUTE ? now->mute : 0;
-    if (!prev || !same(now->right, p->right, DS5P_TRIGGER)) c[0] |= 0x04;
-    if (!prev || !same(now->left, p->left, DS5P_TRIGGER)) c[0] |= 0x08;
+    if (!prev || !ds5p__same(now->right, p->right, DS5P_TRIGGER)) c[0] |= 0x04;
+    if (!prev || !ds5p__same(now->left, p->left, DS5P_TRIGGER)) c[0] |= 0x08;
     for (int i = 0; i < DS5P_TRIGGER; i++) c[10 + i] = now->right[i], c[21 + i] = now->left[i];
-    if (owned(now, prev, DS5P_OWN_POWER, p->grips != now->grips || p->triggers != now->triggers)) c[1] |= 0x40;
+    if (ds5p__owned(now, prev, DS5P_OWN_POWER, p->grips != now->grips || p->triggers != now->triggers)) c[1] |= 0x40;
     if (now->own & DS5P_OWN_POWER) c[36] = (uint8_t)((now->grips & 7) | (now->triggers & 7) << 4);
-    if (owned(now, prev, DS5P_OWN_LEDS, p->leds != now->leds || p->instant != now->instant)) c[1] |= 0x10;
-    if (owned(now, prev, DS5P_OWN_BRIGHTNESS, p->brightness != now->brightness)) c[38] |= 0x01;
+    if (ds5p__owned(now, prev, DS5P_OWN_LEDS, p->leds != now->leds || p->instant != now->instant)) c[1] |= 0x10;
+    if (ds5p__owned(now, prev, DS5P_OWN_BRIGHTNESS, p->brightness != now->brightness)) c[38] |= 0x01;
     c[42] = now->own & DS5P_OWN_BRIGHTNESS ? now->brightness : 0;
     if (now->own & DS5P_OWN_LEDS) c[43] = (uint8_t)((now->leds & 0x1f) | (now->instant ? 0x20 : 0));
-    if (owned(now, prev, DS5P_OWN_LIGHTBAR, p->r != now->r || p->g != now->g || p->b != now->b)) c[1] |= 0x04;
+    if (ds5p__owned(now, prev, DS5P_OWN_LIGHTBAR, p->r != now->r || p->g != now->g || p->b != now->b)) c[1] |= 0x04;
     if (release) c[1] |= 0x08;
     if (now->own & DS5P_OWN_LIGHTBAR) c[44] = now->r, c[45] = now->g, c[46] = now->b;
 }
@@ -371,33 +372,33 @@ void ds5p_calibration_init(struct ds5p_calibration *c)
 int ds5p_calibration(const uint8_t *r, uint32_t n, struct ds5p_calibration *c)
 {
     if (n < 35 || r[0] != DS5P_FEATURE_CALIBRATION) return -1;
-    int32_t speed2 = le16(r + 19) + le16(r + 21);
+    int32_t speed2 = ds5p__le16(r + 19) + ds5p__le16(r + 21);
     ds5p_calibration_init(c);
     for (int a = 0; a < 3; a++) {
-        int32_t bias = le16(r + 1 + 2 * a), plus = le16(r + 7 + 4 * a) - bias, minus = le16(r + 9 + 4 * a) - bias;
+        int32_t bias = ds5p__le16(r + 1 + 2 * a), plus = ds5p__le16(r + 7 + 4 * a) - bias, minus = ds5p__le16(r + 9 + 4 * a) - bias;
         int32_t den = (plus < 0 ? -plus : plus) + (minus < 0 ? -minus : minus);
         if (den && speed2) c->gyro_num[a] = speed2, c->gyro_den[a] = den;
-        plus = le16(r + 23 + 4 * a), minus = le16(r + 25 + 4 * a);
+        plus = ds5p__le16(r + 23 + 4 * a), minus = ds5p__le16(r + 25 + 4 * a);
         if (plus != minus) c->accel_bias[a] = plus - (plus - minus) / 2, c->accel_range[a] = plus - minus;
     }
     return 0;
 }
 
-static int16_t sat16(int64_t v) { return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
+static int16_t ds5p__sat16(int64_t v) { return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
 
 int16_t ds5p_gyro16(const struct ds5p_calibration *c, int a, int16_t raw)
 {
-    return sat16((int64_t)raw * c->gyro_num[a] * 16 / c->gyro_den[a]);
+    return ds5p__sat16((int64_t)raw * c->gyro_num[a] * 16 / c->gyro_den[a]);
 }
 
 int16_t ds5p_accel8192(const struct ds5p_calibration *c, int a, int16_t raw)
 {
-    return sat16(((int64_t)raw - c->accel_bias[a]) * 16384 / c->accel_range[a]);
+    return ds5p__sat16(((int64_t)raw - c->accel_bias[a]) * 16384 / c->accel_range[a]);
 }
 
 int32_t ds5p_firmware(const uint8_t *r, uint32_t n)
 {
-    return n >= 46 && r[0] == DS5P_FEATURE_FIRMWARE ? (uint16_t)le16(r + 44) : -1;
+    return n >= 46 && r[0] == DS5P_FEATURE_FIRMWARE ? (uint16_t)ds5p__le16(r + 44) : -1;
 }
 
 /* ---- session.rs ---- */
@@ -440,14 +441,14 @@ int ds5p_tick(struct ds5p_session *s, const int16_t frames[2 * DS5P_BLOCK], int 
     return 1;
 }
 
-static int same_output(const struct ds5p_output *a, const struct ds5p_output *b)
+static int ds5p__same_output(const struct ds5p_output *a, const struct ds5p_output *b)
 {
-    return same((const uint8_t *)a, (const uint8_t *)b, sizeof *a);
+    return ds5p__same((const uint8_t *)a, (const uint8_t *)b, sizeof *a);
 }
 
 /* An Option's None is zeros here, as Rust's defaults are: the values of a
    group not owned are cleared, so two states compare as Rust's do. */
-static void tidy(struct ds5p_output *o)
+static void ds5p__tidy(struct ds5p_output *o)
 {
     if (!(o->own & DS5P_OWN_LIGHTBAR)) o->r = o->g = o->b = 0;
     if (!(o->own & DS5P_OWN_LEDS)) o->leds = o->instant = 0;
@@ -459,7 +460,7 @@ static void tidy(struct ds5p_output *o)
     if (!(o->own & DS5P_OWN_POWER)) o->grips = o->triggers = 0;
 }
 
-static uint32_t wrap(struct ds5p_session *s, const uint8_t c[DS5P_COMMON], uint8_t *r)
+static uint32_t ds5p__wrap(struct ds5p_session *s, const uint8_t c[DS5P_COMMON], uint8_t *r)
 {
     if (!s->bt) return ds5p_usb_report(c, s->edge, r);
     ds5p_bt_report(c, s->seq, r);
@@ -467,12 +468,12 @@ static uint32_t wrap(struct ds5p_session *s, const uint8_t c[DS5P_COMMON], uint8
     return DS5P_OUTPUT_BT;
 }
 
-#define LIGHTS (DS5P_OWN_LIGHTBAR | DS5P_OWN_LEDS | DS5P_OWN_BRIGHTNESS)
+#define DS5P__LIGHTS (DS5P_OWN_LIGHTBAR | DS5P_OWN_LEDS | DS5P_OWN_BRIGHTNESS)
 
 /* Copies the lights' groups of from into to. */
-static void lights(struct ds5p_output *to, const struct ds5p_output *from)
+static void ds5p__lights(struct ds5p_output *to, const struct ds5p_output *from)
 {
-    to->own = (uint8_t)((to->own & ~LIGHTS) | (from->own & LIGHTS));
+    to->own = (uint8_t)((to->own & ~DS5P__LIGHTS) | (from->own & DS5P__LIGHTS));
     to->r = from->r, to->g = from->g, to->b = from->b;
     to->leds = from->leds, to->instant = from->instant, to->brightness = from->brightness;
 }
@@ -491,19 +492,19 @@ uint32_t ds5p_poll(struct ds5p_session *s, uint8_t *r)
     }
     if (s->has_sent) base = s->sent;
     else ds5p_output_init(&base);
-    if (!s->released && s->out.own & LIGHTS && s->timestamp >= 10200000) {
+    if (!s->released && s->out.own & DS5P__LIGHTS && s->timestamp >= 10200000) {
         s->released = 1;
         ds5p_encode(&base, &base, s->v2, 1, c);
-        if (s->has_sent) s->sent.own &= (uint8_t)~LIGHTS, tidy(&s->sent);
-        return wrap(s, c, r);
+        if (s->has_sent) s->sent.own &= (uint8_t)~DS5P__LIGHTS, ds5p__tidy(&s->sent);
+        return ds5p__wrap(s, c, r);
     }
     desired = s->out;
     if (!s->bt && !desired.low && !desired.high) desired.low = s->fb_low, desired.high = s->fb_high;
-    if (!s->released) lights(&desired, &base);
-    tidy(&desired);
-    if (s->has_sent && same_output(&s->sent, &desired)) return 0;
+    if (!s->released) ds5p__lights(&desired, &base);
+    ds5p__tidy(&desired);
+    if (s->has_sent && ds5p__same_output(&s->sent, &desired)) return 0;
     ds5p_encode(&desired, s->has_sent ? &s->sent : 0, s->v2, 0, c);
     s->sent = desired;
     s->has_sent = 1;
-    return wrap(s, c, r);
+    return ds5p__wrap(s, c, r);
 }
