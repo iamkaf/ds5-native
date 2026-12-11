@@ -1,7 +1,7 @@
 {
   "name": "com.iamkaf.ds5-native",
   "displayName": "ds5-native (DualSense)",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "unity": "2021.3",
   "description": "Native DualSense support for Windows, Linux and macOS: HD haptics, adaptive triggers, motion, touch, lights and audio over USB and Bluetooth, through the ds5-native C library.",
   "keywords": [
