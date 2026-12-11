@@ -635,6 +635,10 @@ fn session(c: &mut Cases, r: &mut Rng, bt: bool) {
             5 if r.chance(8) => {
                 s.resend_all();
                 c.exact("sresend".into(), ".".into());
+                if r.chance(2) {
+                    // The controller was off: its clock starts again.
+                    timestamp = r.below(9_000_000);
+                }
             }
             _ => {
                 // One block's time: a voice may start, play these frames, and finish.
@@ -673,6 +677,35 @@ fn session(c: &mut Cases, r: &mut Rng, bt: bool) {
     }
 }
 
+/// Lights released, then reconnections after and without a power cycle, polled before and
+/// after fresh input: the generated sessions reach this only by chance.
+fn reconnection(c: &mut Cases, bt: bool) {
+    let mut s = Session::new(if bt { Transport::Bluetooth } else { Transport::Usb });
+    c.exact(format!("snew {} 0", bt as u8), ".".into());
+    let lights = OutputState {
+        lightbar: Some(Rgb::new(1, 2, 3)),
+        player_leds: Some(PlayerLeds { mask: 5, instant: false }),
+        ..OutputState::default()
+    };
+    *s.output_mut() = lights;
+    c.exact(format!("sout {}", State(lights).line()), ".".into());
+    c.exact("sdrain".into(), drain(&mut s));
+    for input in [Some(11_000_000), None, Some(2_000_000), Some(11_000_000), None, Some(12_000_000)]
+    {
+        match input {
+            Some(t) => {
+                s.handle_input(&usb_input(t)).unwrap();
+                c.exact(format!("sin {t}"), ".".into());
+            }
+            None => {
+                s.resend_all();
+                c.exact("sresend".into(), ".".into());
+            }
+        }
+        c.exact("sdrain".into(), drain(&mut s));
+    }
+}
+
 #[test]
 fn freestanding_matches_the_crate() {
     let Some(exe) = build() else { return };
@@ -688,6 +721,8 @@ fn freestanding_matches_the_crate() {
     for k in 0..60 {
         session(&mut c, &mut r, k % 2 == 0);
     }
+    reconnection(&mut c, true);
+    reconnection(&mut c, false);
 
     let mut child = Command::new(&exe)
         .stdin(Stdio::piped())

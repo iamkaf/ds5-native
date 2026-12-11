@@ -66,6 +66,8 @@ pub struct Session {
     firmware: Option<FirmwareInfo>,
     mac: Option<MacAddress>,
     input: InputState,
+    /// The sensor clock of the last input since the session began or `resend_all`, else 0.
+    clock: u32,
     output: OutputState,
     sent: Option<OutputState>,
     leds_released: bool,
@@ -112,6 +114,7 @@ impl Session {
             firmware: None,
             mac: None,
             input: InputState::default(),
+            clock: 0,
             output: OutputState::default(),
             sent: None,
             leds_released: transport == Transport::Usb,
@@ -188,6 +191,7 @@ impl Session {
         match input::parse(report) {
             Ok(s) => {
                 self.input = s;
+                self.clock = s.sensor_timestamp;
                 Ok(())
             }
             Err(InputError::MicAudio) => Ok(()),
@@ -238,8 +242,14 @@ impl Session {
 
     /// Forgets what was sent, so the next poll resends every owned field. Call it after a
     /// reconnection.
+    ///
+    /// Over Bluetooth the lights are then held back again, as on a new session: the controller
+    /// plays its pairing animation on every connection, so they wait for an input report,
+    /// handled after this call, that shows the animation over.
     pub fn resend_all(&mut self) {
         self.sent = None;
+        self.leds_released = self.transport == Transport::Usb;
+        self.clock = 0;
     }
 
     /// The last 32 haptics frames rendered by [`tick`](Self::tick) (left, right), for
@@ -340,7 +350,7 @@ impl Session {
         let wants_leds = self.output.lightbar.is_some()
             || self.output.player_leds.is_some()
             || self.output.led_brightness.is_some();
-        if !self.leds_released && wants_leds && self.input.sensor_timestamp >= 10_200_000 {
+        if !self.leds_released && wants_leds && self.clock >= 10_200_000 {
             self.leds_released = true;
             let base = self.sent.unwrap_or_default();
             let mut c = [0u8; output::COMMON_SIZE];
@@ -429,6 +439,19 @@ mod tests {
         assert!(!s.wants_tick());
     }
 
+    /// A Bluetooth input report with the sensor clock at `timestamp`.
+    fn bt_input(timestamp: u32) -> [u8; input::BT_SIZE] {
+        let mut report = [0u8; input::BT_SIZE];
+        report[0] = 0x31;
+        report[2 + 27..2 + 31].copy_from_slice(&timestamp.to_le_bytes());
+        report[2 + 52] = 0x05;
+        crc::seal(crc::SEED_INPUT, &mut report);
+        report
+    }
+
+    /// The light flags of the common block's second byte: lightbar, release, player LEDs.
+    const LIGHTS: u8 = 0x04 | 0x08 | 0x10;
+
     #[test]
     fn leds_wait_for_the_pairing_animation_over_bluetooth() {
         let mut s = Session::new(Transport::Bluetooth);
@@ -438,16 +461,45 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert_eq!(r[0][3 + 1] & 0x04, 0);
         // Sensor clock past 3.4 s: release, then the colour.
-        let mut report = [0u8; input::BT_SIZE];
-        report[0] = 0x31;
-        report[2 + 27..2 + 31].copy_from_slice(&11_000_000u32.to_le_bytes());
-        report[2 + 52] = 0x05;
-        crc::seal(crc::SEED_INPUT, &mut report);
-        s.handle_input(&report).unwrap();
+        s.handle_input(&bt_input(11_000_000)).unwrap();
         let r = drain(&mut s);
         assert_eq!(r.len(), 2);
         assert_eq!(r[0][3 + 1] & 0x08, 0x08);
         assert_eq!(r[1][3 + 1] & 0x04, 0x04);
+    }
+
+    #[test]
+    fn leds_wait_again_after_a_bluetooth_reconnection() {
+        let mut s = Session::new(Transport::Bluetooth);
+        s.output_mut().lightbar = Some(Rgb::new(9, 9, 9));
+        s.handle_input(&bt_input(11_000_000)).unwrap();
+        assert_eq!(drain(&mut s).len(), 2);
+        s.resend_all();
+        // The last clock seen was the old connection's: everything but the lights, no release.
+        let r = drain(&mut s);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0][3 + 1] & LIGHTS, 0);
+        // The new connection's animation is still playing.
+        s.handle_input(&bt_input(2_000_000)).unwrap();
+        assert!(drain(&mut s).is_empty());
+        s.handle_input(&bt_input(11_000_000)).unwrap();
+        let r = drain(&mut s);
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0][3 + 1] & LIGHTS, 0x08);
+        assert_eq!(r[1][3 + 1] & LIGHTS, 0x04);
+        assert_eq!(&r[1][3 + 44..3 + 47], &[9, 9, 9]);
+    }
+
+    #[test]
+    fn usb_resends_the_lights_at_once() {
+        let mut s = Session::new(Transport::Usb);
+        s.output_mut().lightbar = Some(Rgb::new(1, 2, 3));
+        assert_eq!(drain(&mut s).len(), 1);
+        s.resend_all();
+        let r = drain(&mut s);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0][1 + 1] & LIGHTS, 0x04);
+        assert_eq!(&r[0][45..48], &[1, 2, 3]);
     }
 
     #[test]

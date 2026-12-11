@@ -443,7 +443,7 @@ void ds5p_session_init(struct ds5p_session *s, int bt, int edge)
 
 void ds5p_session_input(struct ds5p_session *s, const struct ds5p_input *in) { s->timestamp = in->timestamp; }
 
-void ds5p_resend(struct ds5p_session *s) { s->has_sent = 0; }
+void ds5p_resend(struct ds5p_session *s) { s->has_sent = 0, s->released = !s->bt, s->timestamp = 0; }
 
 int ds5p_tick(struct ds5p_session *s, const int16_t frames[2 * DS5P_BLOCK], int active, int playing)
 {

@@ -279,7 +279,7 @@ struct ds5p_session {
     uint8_t  seq, counter, streaming, pending;
     uint8_t  fb_low, fb_high;      /* USB: the last block's rumble */
     uint8_t  external;             /* USB: the host plays the haptics (DS5P_USB_*); 0 unless set */
-    uint32_t timestamp;            /* the last input's motion clock */
+    uint32_t timestamp;            /* the last input's motion clock, 0 before one and after ds5p_resend */
     uint32_t silent, tail;         /* blocks with nothing playing so far; after how many it stops (24) */
     int16_t  block[2 * DS5P_BLOCK];
 };
@@ -294,7 +294,10 @@ int ds5p_tick(struct ds5p_session *s, const int16_t frames[2 * DS5P_BLOCK], int 
 /* The next report to send into report (DS5P_HAPTICS_REPORT bytes at
    least): its length, or 0 when there is nothing to send. */
 uint32_t ds5p_poll(struct ds5p_session *s, uint8_t *report);
-/* Forget what was sent, so the next poll sends every owned group. */
+/* Forget what was sent, so the next poll sends every owned group: call it
+   after a reconnection. Over Bluetooth the lights then wait again, as in a
+   new session, for an input given after it that shows the pairing
+   animation over. */
 void ds5p_resend(struct ds5p_session *s);
 
 #endif

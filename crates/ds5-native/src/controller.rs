@@ -222,6 +222,15 @@ struct InputStore {
     ring: Box<[(u64, InputState)]>,
 }
 
+impl InputStore {
+    /// Whether a report newer than `seq` shows the sensor clock past the Bluetooth pairing
+    /// animation (~3.4 s, 10.2 M ticks). Older reports, such as the last of a previous
+    /// connection, say nothing about the current connection's clock.
+    fn animation_over_since(&self, seq: u64) -> bool {
+        self.seq > seq && self.latest.sensor_timestamp >= 10_200_000
+    }
+}
+
 /// A position in the input history. See [`Controller::input_cursor`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InputCursor(u64);
@@ -287,10 +296,10 @@ pub struct Controller {
 
 impl std::fmt::Debug for Controller {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Controller")
-            .field("info", &*lock(&self.shared().info))
-            .field("connected", &self.is_connected())
-            .finish()
+        // One lock at a time: `attach` holds `conn` while it writes `info`.
+        let info = self.info();
+        let connected = self.is_connected();
+        f.debug_struct("Controller").field("info", &info).field("connected", &connected).finish()
     }
 }
 
@@ -744,6 +753,9 @@ struct Writer<'a> {
     sent: Option<OutputState>,
     last_output: Option<Instant>,
     leds_released: bool,
+    /// The input sequence when this writer started: until a report arrives after it, the
+    /// latest input is the previous connection's.
+    input_seq: u64,
     mixer: Option<MixerLease>,
     block: [Frame; bt_audio::FRAMES_PER_BLOCK],
     speaker_state: audio::BtSpeakerState,
@@ -775,6 +787,9 @@ impl<'a> Writer<'a> {
             last_output: None,
             // Over USB there is no pairing animation to wait for.
             leds_released: transport == Transport::Usb,
+            // The reader may already have counted a report of this connection; waiting for
+            // the next one costs one report's time.
+            input_seq: lock(&shared.input).seq,
             mixer,
             block: [[0.0; 2]; bt_audio::FRAMES_PER_BLOCK],
             speaker_state: audio::BtSpeakerState::default(),
@@ -845,9 +860,8 @@ impl<'a> Writer<'a> {
             || state.player_leds.is_some()
             || state.led_brightness.is_some();
         if !self.leds_released && wants_leds {
-            // Release the LEDs once the sensor clock passes ~3.4 s (10.2 M ticks).
-            let ts = lock(&self.shared.input).latest.sensor_timestamp;
-            if ts >= 10_200_000 {
+            // Release the LEDs once this connection's sensor clock passes ~3.4 s.
+            if lock(&self.shared.input).animation_over_since(self.input_seq) {
                 let base = self.sent.unwrap_or_default();
                 let mut c = [0u8; output::COMMON_SIZE];
                 base.encode_common(
@@ -1054,6 +1068,18 @@ mod tests {
         assert_eq!(c.read_inputs(&mut cur, &mut v), 0);
         assert!(v.is_empty());
         c.close();
+    }
+
+    #[test]
+    fn leds_wait_for_input_from_the_new_connection() {
+        // The previous connection's last report, still the latest when a new writer starts.
+        let latest = InputState { sensor_timestamp: 11_000_000, ..InputState::default() };
+        let mut store = InputStore { latest, seq: 7, ring: Box::new([]) };
+        assert!(!store.animation_over_since(7));
+        store.seq = 8;
+        assert!(store.animation_over_since(7));
+        store.latest.sensor_timestamp = 2_000_000;
+        assert!(!store.animation_over_since(7));
     }
 
     #[test]

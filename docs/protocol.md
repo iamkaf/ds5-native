@@ -106,7 +106,8 @@ keeps the actuators in rumble mode, and HD haptics stay silent (2 mg instead of 
 
 **LEDs over Bluetooth (sourced from SDL).** The firmware owns the LEDs during its pairing
 animation. ds5-native waits until the sensor clock passes 10.2 million ticks (3.4 s), sends
-"release LEDs" once, then sends the colours.
+"release LEDs" once, then sends the colours. It does so again on every reconnection, reading the
+clock only from input reports of the new connection.
 
 ## Adaptive triggers
 
