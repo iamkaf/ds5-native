@@ -223,7 +223,10 @@ void ds5_haptics_free(ds5_haptics *h);
 /* `voice` may be NULL in the play functions when no handle is needed. */
 void ds5_voice_set_gain(ds5_voice *v, float gain);
 void ds5_voice_set_pan(ds5_voice *v, float pan);
-void ds5_voice_set_param(ds5_voice *v, uint32_t index, float value); /* index 0..3 */
+/* index 0..3. Until a parameter is first set the effect plays as created (rates and speeds
+ * from its arguments, scales and levels at 1); after that the value means what it says, 0
+ * included. Non-finite values are ignored. */
+void ds5_voice_set_param(ds5_voice *v, uint32_t index, float value);
 void ds5_voice_stop(ds5_voice *v, float fade_seconds);
 int ds5_voice_is_playing(const ds5_voice *v);
 void ds5_voice_free(ds5_voice *v);

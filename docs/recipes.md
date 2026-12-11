@@ -148,7 +148,7 @@ On leaving the vehicle, `stop_with_fade(0.3)` both voices and set the triggers b
 
 ```rust,ignore
 let rain = pad.haptics().play(effects::rain(1.0));
-rain.set_param(0, storm_intensity01); // follow the weather system
+rain.set_param(0, storm_intensity01); // follow the weather system; 0 is a clear sky
 rain.set_gain(if under_roof { 0.15 } else { 1.0 }); // muffle indoors
 
 // Lightning: thunder delayed by distance

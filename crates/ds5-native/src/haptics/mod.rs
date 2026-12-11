@@ -46,13 +46,27 @@ pub struct RenderContext {
     /// Output sample rate in Hz.
     pub rate: f32,
     /// Free parameters set through [`Voice::set_param`]. Effects document what they read.
+    /// A parameter the game has not set reads `0.0`.
     pub params: [f32; 4],
+    /// Which of `params` the game has set. See [`param_or`](Self::param_or).
+    pub param_set: [bool; 4],
 }
 
 impl RenderContext {
-    /// A context with all parameters at zero.
+    /// A context with no parameter set.
     pub const fn new(rate: f32) -> RenderContext {
-        RenderContext { rate, params: [0.0; 4] }
+        RenderContext { rate, params: [0.0; 4], param_set: [false; 4] }
+    }
+
+    /// Parameter `index` if the game has set it, otherwise `default`.
+    ///
+    /// Effects use it so that a value given when they were made applies until the game steers
+    /// it, and every value the game sends, `0.0` included, means what it says.
+    pub fn param_or(&self, index: usize, default: f32) -> f32 {
+        match self.param_set.get(index) {
+            Some(true) => self.params[index],
+            _ => default,
+        }
     }
 
     /// Seconds per frame.

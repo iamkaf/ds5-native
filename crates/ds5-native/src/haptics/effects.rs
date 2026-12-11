@@ -166,7 +166,7 @@ pub struct Grains {
     rng: Rng,
     t: f32,
     pool: [Option<Grain>; MAX_GRAINS],
-    /// Voice parameter that scales the grain rate when non-zero.
+    /// Voice parameter that scales the grain rate.
     rate_param: Option<usize>,
 }
 
@@ -230,8 +230,8 @@ impl Source for Grains {
 
 /// Continuous rain. `intensity` `0.0..=1.0` goes from a light drizzle to a downpour.
 ///
-/// Parameter 0 scales the intensity live (`1.0` = as created), so weather can change without
-/// restarting the voice: `voice.set_param(0, 0.5)`. It starts at `1.0`.
+/// Parameter 0 scales the intensity live (`1.0` = as created, `0.0` = no rain), so weather can
+/// change without restarting the voice: `voice.set_param(0, 0.5)`. Until set it is `1.0`.
 pub fn rain(intensity: f32) -> impl Source {
     let i = intensity.clamp(0.0, 1.0);
     let mut drops = grains(GrainSpec {
@@ -244,34 +244,22 @@ pub fn rain(intensity: f32) -> impl Source {
     });
     drops.rate_param = Some(0);
     let bed = synth::brown_noise().lowpass(90.0).gain(0.5 * i * i);
-    DefaultParams {
-        inner: drops.mix(bed.param_gain(0)),
-        defaults: [1.0, 0.0, 0.0, 0.0],
-        set: [true, false, false, false],
-    }
+    UnitScale { inner: drops.mix(bed.param_gain(0)) }
 }
 
-/// Gives voice parameters a default until the game sets them.
+/// Makes parameter 0 a scale that is `1.0` until the game sets it.
 ///
-/// Parameters start at `0.0` in the mixer; effects that use them as multipliers would be
-/// silent. This wrapper substitutes `defaults` for parameters still at exactly zero.
+/// Unset parameters read `0.0`, which would silence the [`SourceExt::param_gain`] layers inside.
 #[derive(Clone, Debug)]
-struct DefaultParams<S> {
+struct UnitScale<S> {
     inner: S,
-    defaults: [f32; 4],
-    set: [bool; 4],
 }
 
-impl<S: Source> Source for DefaultParams<S> {
+impl<S: Source> Source for UnitScale<S> {
     fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
         let mut c = *ctx;
-        for i in 0..4 {
-            if self.set[i] && c.params[i] == 0.0 {
-                c.params[i] = self.defaults[i];
-            } else if c.params[i] != 0.0 {
-                self.set[i] = false;
-            }
-        }
+        c.params[0] = ctx.param_or(0, 1.0);
+        c.param_set[0] = true;
         self.inner.render(out, &c)
     }
 }
@@ -411,10 +399,11 @@ pub fn gunshot(gun: Gun) -> Shot {
 
 /// Continuous automatic fire at `rounds_per_minute` until the voice is stopped.
 ///
-/// Shots overlap when their tails are longer than the interval. Parameter 0, when non-zero,
-/// overrides the fire rate in rounds per minute (spin-up and overheating).
+/// Shots overlap when their tails are longer than the interval. Parameter 0 sets the fire rate
+/// in rounds per minute live (spin-up and overheating); until set it is `rounds_per_minute`.
+/// At `0.0` no more shots fire, and those already fired ring out.
 pub fn automatic_fire(gun: Gun, rounds_per_minute: f32) -> impl Source {
-    Retrigger::new(gunshot(gun), 60.0 / rounds_per_minute.max(1.0), 0.04, Some(0))
+    Retrigger::new(gunshot(gun), rounds_per_minute, 0.04, Some(0))
 }
 
 /// A magazine change: release click, insert thunk, charging handle.
@@ -436,11 +425,12 @@ pub fn dry_fire() -> impl Source {
     synth::ping(380.0, 0.012).mix(noise_burst(4000.0, 0.0, 0.003).gain(0.3)).gain(0.7)
 }
 
-/// Re-plays a copy of `template` at a fixed interval, letting tails overlap. Copies come
+/// Re-plays a copy of `template` at a steady rate, letting tails overlap. Copies come
 /// from cloning, so a template without heap data never allocates while playing.
 struct Retrigger<S> {
     template: S,
-    interval: f32,
+    /// Copies per minute.
+    rate: f32,
     jitter: f32,
     rate_param: Option<usize>,
     next: f32,
@@ -453,10 +443,10 @@ struct Retrigger<S> {
 const MIN_INTERVAL: f32 = 0.005;
 
 impl<S: Source + Clone> Retrigger<S> {
-    fn new(template: S, interval: f32, jitter: f32, rate_param: Option<usize>) -> Self {
+    fn new(template: S, rate: f32, jitter: f32, rate_param: Option<usize>) -> Self {
         Retrigger {
             template,
-            interval,
+            rate,
             jitter,
             rate_param,
             next: 0.0,
@@ -470,15 +460,15 @@ impl<S: Source + Clone> Retrigger<S> {
 impl<S: Source + Clone> Source for Retrigger<S> {
     fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
         let dt = ctx.dt();
-        let interval = match self.rate_param.map(|i| ctx.params[i]) {
-            Some(rate) if rate > 0.0 => 60.0 / rate,
-            _ => self.interval,
-        };
-        let interval = if interval.is_finite() { interval.max(MIN_INTERVAL) } else { MIN_INTERVAL };
+        let rate = self.rate_param.map_or(self.rate, |i| ctx.param_or(i, self.rate));
+        let interval = 60.0 / rate;
+        // At a rate of zero nothing new starts, and the countdown waits for the rate to return.
+        let firing = rate > 0.0 && interval.is_finite();
+        let interval = interval.max(MIN_INTERVAL);
         out.fill([0.0; 2]);
         let mut pos = 0;
         while pos < out.len() {
-            if self.next <= 0.0 {
+            if firing && self.next <= 0.0 {
                 if let Some(slot) = self.slots.iter_mut().find(|s| s.is_none()) {
                     *slot = Some(self.template.clone());
                 }
@@ -486,7 +476,11 @@ impl<S: Source + Clone> Source for Retrigger<S> {
                 // Never let a catch-up loop run away.
                 self.next = self.next.max(dt);
             }
-            let span = ((self.next / dt).ceil() as usize).clamp(1, out.len() - pos);
+            let span = if firing {
+                ((self.next / dt).ceil() as usize).clamp(1, out.len() - pos)
+            } else {
+                out.len() - pos
+            };
             for chunk_start in (pos..pos + span).step_by(64) {
                 let end = (chunk_start + 64).min(pos + span);
                 let n = end - chunk_start;
@@ -504,7 +498,9 @@ impl<S: Source + Clone> Source for Retrigger<S> {
                     }
                 }
             }
-            self.next -= span as f32 * dt;
+            if firing {
+                self.next -= span as f32 * dt;
+            }
             pos += span;
         }
         Status::Playing
@@ -513,10 +509,11 @@ impl<S: Source + Clone> Source for Retrigger<S> {
 
 /// An engine. `rpm` sets the firing rate of a four-cylinder engine (two pulses per revolution).
 ///
-/// Parameter 0, when non-zero, overrides the rpm; parameter 1 sets the load `0.0..=1.0`, which
-/// adds roughness. Drive both every frame from the vehicle simulation.
+/// Parameter 0 sets the rpm live (until set it is `rpm`); below 150 rpm the engine fades out,
+/// to silence at `0.0`. Parameter 1 sets the load `0.0..=1.0`, which adds roughness. Drive
+/// both every frame from the vehicle simulation.
 pub fn engine(rpm: f32) -> impl Source {
-    Engine { rpm, phase: 0.0, rng: Rng::from_entropy(), rough: 0.0 }
+    Engine { rpm, phase: 0.0, rng: Rng::from_entropy(), rough: 0.0, level: 0.0 }
 }
 
 #[derive(Debug)]
@@ -525,42 +522,51 @@ struct Engine {
     phase: f32,
     rng: Rng,
     rough: f32,
+    level: f32,
 }
 
 impl Source for Engine {
     fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
-        let rpm = if ctx.params[0] > 0.0 { ctx.params[0] } else { self.rpm };
+        let rpm = ctx.param_or(0, self.rpm);
         let load = ctx.params[1].clamp(0.0, 1.0);
         let freq = (rpm / 30.0).clamp(5.0, 400.0);
         let inc = freq * ctx.dt();
         let a = 1.0 - (-std::f32::consts::TAU * 30.0 * ctx.dt()).exp();
+        // The pulses never stop (5 Hz at least) and carry an offset, so a stopping engine is
+        // silenced by its level: it fades below 150 rpm, where the pulse rate bottoms out, and
+        // ramps across the block to avoid a click.
+        let target = if rpm > 0.0 { (rpm / 150.0).min(1.0) } else { 0.0 };
+        let step = (target - self.level) / out.len().max(1) as f32;
         for f in out.iter_mut() {
             // A pulse train with a soft edge, plus per-firing variation under load.
             let pulse = (-(self.phase * 8.0)).exp() * 2.0 - 0.6;
             self.rough += a * (self.rng.bipolar() - self.rough);
-            let v = (pulse * 0.5 + self.rough * load * 1.5) * (0.6 + 0.4 * load);
+            self.level += step;
+            let v = (pulse * 0.5 + self.rough * load * 1.5) * (0.6 + 0.4 * load) * self.level;
             *f = [v, v];
             self.phase += inc;
             if self.phase >= 1.0 {
                 self.phase -= 1.0;
             }
         }
+        self.level = target;
         Status::Playing
     }
 }
 
-/// A heartbeat ("lub-dub") at `bpm` beats per minute. Parameter 0, when non-zero, overrides
-/// the rate.
+/// A heartbeat ("lub-dub") at `bpm` beats per minute. Parameter 0 sets the rate live; until
+/// set it is `bpm`. At `0.0` the heart stops.
 pub fn heartbeat(bpm: f32) -> impl Source {
     Retrigger::new(
         synth::ping(48.0, 0.14).then(synth::ping(42.0, 0.1).gain(0.6).delay(0.06)),
-        60.0 / bpm.max(1.0),
+        bpm,
         0.0,
         Some(0),
     )
 }
 
-/// Wind with gusts. `strength` `0.0..=1.0`; parameter 0 scales it live (starts at `1.0`).
+/// Wind with gusts. `strength` `0.0..=1.0`; parameter 0 scales it live (`0.0` = calm). Until
+/// set it is `1.0`.
 pub fn wind(strength: f32) -> impl Source {
     let s = strength.clamp(0.0, 1.0);
     let body = synth::brown_noise()
@@ -569,15 +575,12 @@ pub fn wind(strength: f32) -> impl Source {
         .tremolo(0.07, 0.5)
         .gain(0.4 + 0.6 * s);
     let flutter = synth::noise().lowpass(220.0).highpass(120.0).tremolo(0.5, 0.9).gain(0.15 * s);
-    DefaultParams {
-        inner: body.mix(flutter).param_gain(0),
-        defaults: [1.0, 0.0, 0.0, 0.0],
-        set: [true, false, false, false],
-    }
+    UnitScale { inner: body.mix(flutter).param_gain(0) }
 }
 
 /// Rolling over a surface at `speed` metres per second: fine texture plus a bump at every
-/// expansion joint `spacing` metres apart. Parameter 0, when non-zero, overrides the speed.
+/// expansion joint `spacing` metres apart. Parameter 0 sets the speed live; until set it is
+/// `speed`. At `0.0` the texture stops and no more bumps come.
 pub fn road(speed: f32, spacing: f32) -> impl Source {
     Road {
         speed,
@@ -603,7 +606,7 @@ struct Road {
 
 impl Source for Road {
     fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
-        let speed = if ctx.params[0] > 0.0 { ctx.params[0] } else { self.speed };
+        let speed = ctx.param_or(0, self.speed);
         self.texture.render(out, ctx);
         let cutoff = (40.0 + speed * 8.0).min(400.0);
         let a = 1.0 - (-std::f32::consts::TAU * cutoff * ctx.dt()).exp();
@@ -648,45 +651,46 @@ pub fn thunder() -> impl Source {
 }
 
 /// Ground shaking: continuous heavy rumble with slow swells. Parameter 0 scales it live
-/// (starts at `1.0`).
+/// (`0.0` = still). Until set it is `1.0`.
 pub fn earthquake() -> impl Source {
-    DefaultParams {
+    UnitScale {
         inner: synth::brown_noise()
             .lowpass(40.0)
             .tremolo(0.4, 0.5)
             .mix(synth::sine(18.0).gain(0.3))
             .param_gain(0),
-        defaults: [1.0, 0.0, 0.0, 0.0],
-        set: [true, false, false, false],
     }
 }
 
 /// A continuous oscillator steered live, for tuning and haptic design tools.
 ///
-/// Parameter 0 sets the frequency in Hz (glides smoothly; starts at `freq`), parameter 1 the
-/// level `0.0..=1.0` (starts at `1.0`).
+/// Parameter 0 sets the frequency in Hz (glides smoothly; until set it is `freq`), parameter 1
+/// the level `0.0..=1.0` (until set `1.0`). Both changes are smoothed. A frequency of `0.0`
+/// fades out at the last pitch, as a level of `0.0` does.
 pub fn oscillator(wave: synth::Wave, freq: f32) -> impl Source {
-    LiveOscillator { wave, freq, level: 1.0, phase: 0.0, started: false }
+    LiveOscillator { wave, start: freq, freq: freq.clamp(1.0, 2000.0), level: 0.0, phase: 0.0 }
 }
 
 #[derive(Debug)]
 struct LiveOscillator {
     wave: synth::Wave,
+    /// The frequency it was made with.
+    start: f32,
     freq: f32,
     level: f32,
     phase: f32,
-    started: bool,
 }
 
 impl Source for LiveOscillator {
     fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
-        let target_f =
-            if ctx.params[0] > 0.0 { ctx.params[0].clamp(1.0, 2000.0) } else { self.freq };
-        let target_l =
-            if self.started || ctx.params[1] != 0.0 { ctx.params[1].clamp(0.0, 1.0) } else { 1.0 };
-        if ctx.params[1] != 0.0 {
-            self.started = true;
-        }
+        let hz = ctx.param_or(0, self.start);
+        // 0 Hz is no vibration, only an offset: fade out instead, holding the pitch so the
+        // tail does not drift into one either.
+        let (target_f, target_l) = if hz > 0.0 {
+            (hz.clamp(1.0, 2000.0), ctx.param_or(1, 1.0).clamp(0.0, 1.0))
+        } else {
+            (self.freq, 0.0)
+        };
         // About 20 ms of smoothing on both, independent of the sample rate.
         let k = 1.0 - (-ctx.dt() / 0.02).exp();
         for f in out.iter_mut() {
@@ -852,7 +856,7 @@ mod tests {
     fn automatic_fire_rate() {
         // 600 rpm = 10 shots per second; count onsets in 1 s.
         let out = render_offline(
-            Retrigger::new(synth::constant(1.0).duration(0.01), 0.1, 0.0, None),
+            Retrigger::new(synth::constant(1.0).duration(0.01), 600.0, 0.0, None),
             1000,
             1.0,
         );
@@ -886,6 +890,56 @@ mod tests {
         m.render(&mut buf, 3000.0);
         let quiet = rms(&buf)[0];
         assert!(quiet < loud * 0.5, "{quiet} vs {loud}");
+    }
+
+    #[test]
+    fn set_parameters_mean_what_they_say() {
+        use crate::haptics::{Haptics, Mixer, Voice};
+        type Make = fn() -> Box<dyn Source>;
+        // Each effect, the parameter it is steered by, and a non-zero value for it.
+        let cases: [(&str, Make, usize, f32); 9] = [
+            ("rain", || rain(1.0).boxed(), 0, 0.8),
+            ("wind", || wind(0.8).boxed(), 0, 1.0),
+            ("earthquake", || earthquake().boxed(), 0, 0.7),
+            ("engine", || engine(3000.0).boxed(), 0, 2000.0),
+            ("road", || road(20.0, 3.0).boxed(), 0, 15.0),
+            ("automatic_fire", || automatic_fire(Gun::Smg, 900.0).boxed(), 0, 600.0),
+            ("heartbeat", || heartbeat(80.0).boxed(), 0, 120.0),
+            ("oscillator Hz", || oscillator(synth::Wave::Sine, 60.0).boxed(), 0, 80.0),
+            ("oscillator level", || oscillator(synth::Wave::Sine, 60.0).boxed(), 1, 0.5),
+        ];
+        fn start(make: Make) -> (Mixer, Voice) {
+            let (h, m) = Haptics::new();
+            let v = h.play(make());
+            (m, v)
+        }
+        // One second, long enough for every tail and ramp to finish.
+        fn second(m: &mut Mixer) -> Vec<Frame> {
+            let mut out = vec![[0.0; 2]; 3000];
+            m.render(&mut out, 3000.0);
+            assert!(out.iter().flatten().all(|x| x.is_finite()));
+            out
+        }
+        let felt = |out: &[Frame]| rms(out)[0].max(rms(out)[1]) > 0.01;
+        // No offset either: a stopped effect must not hold the actuators off centre.
+        let silent = |out: &[Frame]| out.iter().flatten().all(|x| x.abs() < 1e-4);
+        for (name, make, index, value) in cases {
+            // Never set: the value the effect was made with.
+            let (mut m, v) = start(make);
+            assert!(felt(&second(&mut m)), "{name} unset");
+            // Set, zero, set again.
+            v.set_param(index, value);
+            assert!(felt(&second(&mut m)), "{name} at {value}");
+            v.set_param(index, 0.0);
+            second(&mut m);
+            assert!(silent(&second(&mut m)), "{name} at 0");
+            v.set_param(index, value);
+            assert!(felt(&second(&mut m)), "{name} back at {value}");
+            // Zero before the first block.
+            let (mut m, v) = start(make);
+            v.set_param(index, 0.0);
+            assert!(silent(&second(&mut m)), "{name} at 0 from the start");
+        }
     }
 
     #[test]

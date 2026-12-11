@@ -37,6 +37,7 @@ impl AtomicF32 {
 struct VoiceState {
     gain: AtomicF32,
     pan: AtomicF32,
+    /// NaN until the game sets one; `set_param` never stores a NaN.
     params: [AtomicF32; 4],
     /// Fade-out time in seconds once stopped; NaN while playing.
     stop: AtomicF32,
@@ -62,7 +63,16 @@ impl Voice {
 
     /// Sets free parameter `index` (`0..4`), which the source reads from its
     /// [`RenderContext`]. Effects document their parameters.
+    ///
+    /// Until a parameter is first set, effects use the value they were made with; from then on
+    /// it means exactly what was set, `0.0` included. A parameter cannot be unset again.
+    ///
+    /// Non-finite values and indices past 3 are ignored: a NaN reaching a filter would silence
+    /// the whole mix for good.
     pub fn set_param(&self, index: usize, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
         if let Some(p) = self.state.params.get(index) {
             p.set(value);
         }
@@ -168,7 +178,7 @@ impl Haptics {
         let state = Arc::new(VoiceState {
             gain: AtomicF32::new(1.0),
             pan: AtomicF32::new(0.0),
-            params: Default::default(),
+            params: std::array::from_fn(|_| AtomicF32::new(f32::NAN)),
             stop: AtomicF32::new(f32::NAN),
             finished: AtomicBool::new(false),
         });
@@ -280,7 +290,8 @@ impl Mixer {
     }
 
     fn retire(&mut self, index: usize) {
-        let v = self.voices.swap_remove(index);
+        // Keeps `voices` in start order, so `admit` steals the oldest.
+        let v = self.voices.remove(index);
         self.bury(v);
     }
 
@@ -332,7 +343,9 @@ impl Mixer {
                 v.fade = Some((1.0, 1.0 / frames));
             }
             for (k, p) in v.state.params.iter().enumerate() {
-                ctx.params[k] = p.get();
+                let x = p.get();
+                ctx.param_set[k] = !x.is_nan();
+                ctx.params[k] = if x.is_nan() { 0.0 } else { x };
             }
             let target_gain = v.state.gain.get();
             let target_pan = v.state.pan.get();
@@ -463,6 +476,21 @@ mod tests {
     }
 
     #[test]
+    fn voice_cap_steals_oldest_after_a_voice_finishes() {
+        let (h, mut m) = Haptics::new();
+        let short = h.play(synth::constant(0.0).duration(0.001));
+        let long: Vec<Voice> = (1..MAX_VOICES).map(|_| h.play(synth::constant(0.0))).collect();
+        render(&mut m, 8);
+        assert!(!short.is_playing());
+        // The first new voice takes the free slot; the second steals the oldest voice.
+        let new = [h.play(synth::constant(0.0)), h.play(synth::constant(0.0))];
+        render(&mut m, 8);
+        assert!(!long[0].is_playing());
+        assert!(long[1..].iter().all(Voice::is_playing));
+        assert!(new.iter().all(Voice::is_playing));
+    }
+
+    #[test]
     fn stop_all_spares_later_voices() {
         let (h, mut m) = Haptics::new();
         let old = h.play(synth::constant(0.5));
@@ -478,9 +506,17 @@ mod tests {
     #[test]
     fn params_reach_the_source() {
         let (h, mut m) = Haptics::new();
-        let v = h.play(crate::haptics::from_fn(|_, ctx| Some([ctx.params[2], 0.0])));
+        let v =
+            h.play(crate::haptics::from_fn(|_, ctx| Some([ctx.params[2], ctx.param_or(1, 0.75)])));
+        // Unset parameters read zero directly, and the default through `param_or`.
+        assert_eq!(render(&mut m, 4)[3], [0.0, 0.75]);
         v.set_param(2, 0.25);
-        let out = render(&mut m, 4);
-        assert!((out[3][0] - 0.25).abs() < 1e-6);
+        v.set_param(1, 0.0);
+        assert_eq!(render(&mut m, 4)[3], [0.25, 0.0]);
+        // Non-finite values and bad indices are ignored.
+        v.set_param(1, f32::NAN);
+        v.set_param(2, f32::INFINITY);
+        v.set_param(4, 1.0);
+        assert_eq!(render(&mut m, 4)[3], [0.25, 0.0]);
     }
 }

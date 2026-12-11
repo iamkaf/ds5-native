@@ -107,19 +107,25 @@ haptics.play(clip.play().speed(1.2)); // faster and higher
 
 ### Live parameters
 
-Continuous effects read the four voice parameters from their `RenderContext`. Your own
-sources can do the same:
+Continuous effects read the four voice parameters from their `RenderContext`. Until the game
+first calls `set_param(i, ..)`, an effect uses the value it was made with: `rain(0.7)` rains
+at 0.7 and `engine(900.0)` idles at 900 rpm. From then on a parameter means exactly what was
+set, so `0.0` is no rain, a stopped car or a stopped engine. `set_param` ignores values that
+are not finite and indices past 3.
+
+Your own sources can read parameters too. `ctx.params[i]` is `0.0` until set;
+`ctx.param_or(i, default)` gives `default` instead:
 
 ```rust
 use ds5_native::haptics::{from_fn, synth, SourceExt};
 
-// Parameter 0 scales a layer in real time.
+// Parameter 0 scales a layer in real time; the layer is silent until it is set.
 let bed = synth::brown_noise().lowpass(80.0).param_gain(0);
 
-// A fully custom source: parameter 1 is the frequency.
+// A fully custom source: parameter 1 is the frequency, 60 Hz until set.
 let mut phase = 0.0f32;
 let tone = from_fn(move |_t, ctx| {
-    phase = (phase + ctx.params[1].max(1.0) / ctx.rate).fract();
+    phase = (phase + ctx.param_or(1, 60.0).max(1.0) / ctx.rate).fract();
     let v = (phase * std::f32::consts::TAU).sin();
     Some([v, v])
 });
@@ -148,15 +154,16 @@ All in `haptics::effects`.
 | `impact(strength)`, `hit(strength)` | one-shot | |
 | `explosion(strength)` | one-shot, about 2 s | |
 | `gunshot(gun)` | one-shot; pistol, rifle, shotgun, SMG, sniper | |
-| `automatic_fire(gun, rpm)` | continuous | 0: rounds per minute |
+| `automatic_fire(gun, rpm)` | continuous | 0: rounds per minute (0 stops firing) |
 | `reload()`, `dry_fire()` | one-shot | |
-| `rain(intensity)` | continuous | 0: intensity scale (starts at 1) |
-| `wind(strength)` | continuous | 0: strength scale (starts at 1) |
+| `rain(intensity)` | continuous | 0: intensity scale (1 until set, 0 is dry) |
+| `wind(strength)` | continuous | 0: strength scale (1 until set, 0 is calm) |
 | `thunder()` | one-shot, about 3 s | |
-| `earthquake()` | continuous | 0: strength scale (starts at 1) |
-| `engine(rpm)` | continuous | 0: rpm, 1: load `0..=1` |
-| `road(speed, spacing)` | continuous | 0: speed in m/s |
-| `heartbeat(bpm)` | continuous | 0: beats per minute |
+| `earthquake()` | continuous | 0: strength scale (1 until set, 0 is still) |
+| `engine(rpm)` | continuous | 0: rpm (fades out below 150, silent at 0), 1: load `0..=1` |
+| `road(speed, spacing)` | continuous | 0: speed in m/s (0 is stopped) |
+| `heartbeat(bpm)` | continuous | 0: beats per minute (0 stops it) |
+| `oscillator(wave, hz)` | continuous, for tuning tools | 0: Hz (0 is silent), 1: level `0..=1` (1 until set) |
 | `grains(spec)` | building block for any granular texture | |
 | `ui_tick()`, `ui_confirm()`, `ui_error()` | one-shot | |
 
