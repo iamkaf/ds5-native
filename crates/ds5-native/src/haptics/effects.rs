@@ -580,10 +580,11 @@ pub fn wind(strength: f32) -> impl Source {
 
 /// Rolling over a surface at `speed` metres per second: fine texture plus a bump at every
 /// expansion joint `spacing` metres apart. Parameter 0 sets the speed live; until set it is
-/// `speed`. At `0.0` the texture stops and no more bumps come.
+/// `speed`. A negative live speed falls back to the starting speed. At `0.0` the texture
+/// stops and no more bumps come.
 pub fn road(speed: f32, spacing: f32) -> impl Source {
     Road {
-        speed,
+        speed: speed.max(0.0),
         spacing: spacing.max(0.1),
         dist: 0.0,
         bump: synth::ping(60.0, 0.05),
@@ -607,6 +608,7 @@ struct Road {
 impl Source for Road {
     fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
         let speed = ctx.param_or(0, self.speed);
+        let speed = if speed >= 0.0 { speed } else { self.speed };
         self.texture.render(out, ctx);
         let cutoff = (40.0 + speed * 8.0).min(400.0);
         let a = 1.0 - (-std::f32::consts::TAU * cutoff * ctx.dt()).exp();
@@ -890,6 +892,25 @@ mod tests {
         m.render(&mut buf, 3000.0);
         let quiet = rms(&buf)[0];
         assert!(quiet < loud * 0.5, "{quiet} vs {loud}");
+    }
+
+    #[test]
+    fn negative_road_speed_uses_the_starting_speed() {
+        let (h, mut mixer) = crate::haptics::Haptics::new();
+        let (reference, mut control) = crate::haptics::Haptics::new();
+        let voice = h.play(road(20.0, 3.0));
+        let normal = reference.play(road(20.0, 3.0));
+        let mut actual = [[0.0; 2]; 1500];
+        let mut expected = actual;
+        // Road noise is seeded, so the texture and bumps should match sample for sample.
+        for speed in [12.0_f32, -10.0, 15.0] {
+            voice.set_param(0, speed);
+            normal.set_param(0, if speed < 0.0 { 20.0 } else { speed });
+            mixer.render(&mut actual, 3000.0);
+            control.render(&mut expected, 3000.0);
+            assert!(actual.iter().flatten().all(|x| x.is_finite()));
+            assert!(actual == expected, "road at {speed} m/s");
+        }
     }
 
     #[test]

@@ -67,8 +67,7 @@ impl Voice {
     /// Until a parameter is first set, effects use the value they were made with; from then on
     /// it means exactly what was set, `0.0` included. A parameter cannot be unset again.
     ///
-    /// Non-finite values and indices past 3 are ignored: a NaN reaching a filter would silence
-    /// the whole mix for good.
+    /// Non-finite values and indices past 3 are ignored.
     pub fn set_param(&self, index: usize, value: f32) {
         if !value.is_finite() {
             return;
@@ -369,8 +368,13 @@ impl Mixer {
                         f *= *level;
                         *level = (*level - *dec).max(0.0);
                     }
-                    o[0] += s[0] * f * pl;
-                    o[1] += s[1] * f * pr;
+                    // Keep the other voices if this source or its gain makes a channel overflow.
+                    for (channel, pan) in [pl, pr].into_iter().enumerate() {
+                        let sum = o[channel] + s[channel] * f * pan;
+                        if sum.is_finite() {
+                            o[channel] = sum;
+                        }
+                    }
                 }
                 v.gain = target_gain;
                 v.pan = target_pan;
@@ -429,6 +433,16 @@ mod tests {
         // Pan is applied from the voice's first block.
         assert!((out[31][0] - 0.2).abs() < 1e-5, "{:?}", out[31]);
         assert!((out[31][1] - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn non_finite_voice_samples_leave_other_voices_intact() {
+        let (h, mut m) = Haptics::new();
+        h.play(synth::constant(0.25));
+        h.play(crate::haptics::from_fn(|_, _| Some([f32::NAN, f32::INFINITY])));
+        h.play(synth::constant(f32::MAX)).set_gain(2.0);
+        h.play(synth::constant(0.125));
+        assert_eq!(render(&mut m, 4), [[0.375; 2]; 4]);
     }
 
     #[test]
