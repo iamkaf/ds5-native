@@ -433,14 +433,15 @@ struct Retrigger<S> {
     rate: f32,
     jitter: f32,
     rate_param: Option<usize>,
-    next: f32,
+    /// Fraction of a beat left, so a rate change also retimes the pending beat.
+    beats_left: f64,
     rng: Rng,
     slots: [Option<S>; 4],
     scratch: [Frame; 64],
 }
 
 /// Shortest allowed retrigger interval, so absurd rates cannot stall the output thread.
-const MIN_INTERVAL: f32 = 0.005;
+const MIN_INTERVAL: f64 = 0.005;
 
 impl<S: Source + Clone> Retrigger<S> {
     fn new(template: S, rate: f32, jitter: f32, rate_param: Option<usize>) -> Self {
@@ -449,7 +450,7 @@ impl<S: Source + Clone> Retrigger<S> {
             rate,
             jitter,
             rate_param,
-            next: 0.0,
+            beats_left: 0.0,
             rng: Rng::from_entropy(),
             slots: Default::default(),
             scratch: [[0.0; 2]; 64],
@@ -459,25 +460,24 @@ impl<S: Source + Clone> Retrigger<S> {
 
 impl<S: Source + Clone> Source for Retrigger<S> {
     fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
-        let dt = ctx.dt();
         let rate = self.rate_param.map_or(self.rate, |i| ctx.param_or(i, self.rate));
-        let interval = 60.0 / rate;
-        // At a rate of zero nothing new starts, and the countdown waits for the rate to return.
-        let firing = rate > 0.0 && interval.is_finite();
-        let interval = interval.max(MIN_INTERVAL);
+        let beats_per_second = (f64::from(rate) / 60.0).clamp(0.0, 1.0 / MIN_INTERVAL);
+        let step = beats_per_second / f64::from(ctx.rate);
+        // At zero, pause the countdown but let existing tails finish.
+        let firing = step > 0.0;
         out.fill([0.0; 2]);
         let mut pos = 0;
         while pos < out.len() {
-            if firing && self.next <= 0.0 {
+            if firing && self.beats_left <= 0.0 {
                 if let Some(slot) = self.slots.iter_mut().find(|s| s.is_none()) {
                     *slot = Some(self.template.clone());
                 }
-                self.next += interval * (1.0 + self.jitter * self.rng.bipolar());
+                self.beats_left += 1.0 + f64::from(self.jitter * self.rng.bipolar());
                 // Never let a catch-up loop run away.
-                self.next = self.next.max(dt);
+                self.beats_left = self.beats_left.max(step);
             }
             let span = if firing {
-                ((self.next / dt).ceil() as usize).clamp(1, out.len() - pos)
+                ((self.beats_left / step).ceil() as usize).clamp(1, out.len() - pos)
             } else {
                 out.len() - pos
             };
@@ -499,7 +499,7 @@ impl<S: Source + Clone> Source for Retrigger<S> {
                 }
             }
             if firing {
-                self.next -= span as f32 * dt;
+                self.beats_left -= span as f64 * step;
             }
             pos += span;
         }
@@ -554,12 +554,13 @@ impl Source for Engine {
     }
 }
 
-/// A heartbeat ("lub-dub") at `bpm` beats per minute. Parameter 0 sets the rate live; until
-/// set it is `bpm`. At `0.0` the heart stops.
+/// A heartbeat ("lub-dub") starting at `bpm` beats per minute (at least 1).
+/// Parameter 0 sets the rate live, including the remainder of the current beat.
+/// At `0.0` the heart stops.
 pub fn heartbeat(bpm: f32) -> impl Source {
     Retrigger::new(
         synth::ping(48.0, 0.14).then(synth::ping(42.0, 0.1).gain(0.6).delay(0.06)),
-        bpm,
+        bpm.max(1.0),
         0.0,
         Some(0),
     )
@@ -892,6 +893,35 @@ mod tests {
         m.render(&mut buf, 3000.0);
         let quiet = rms(&buf)[0];
         assert!(quiet < loud * 0.5, "{quiet} vs {loud}");
+    }
+
+    #[test]
+    fn heartbeat_starts_at_least_once_a_minute() {
+        let out = render_offline(heartbeat(0.0001), 3000, 61.0);
+        assert!(rms(&out[..3000])[0] > 0.01);
+        assert_eq!(rms(&out[3000..60 * 3000])[0], 0.0);
+        assert!(rms(&out[60 * 3000..])[0] > 0.01);
+    }
+
+    #[test]
+    fn heartbeat_uses_the_new_rate_for_the_pending_beat() {
+        for live in [false, true] {
+            let (h, mut mixer) = crate::haptics::Haptics::new();
+            let voice = h.play(heartbeat(0.0001));
+            if live {
+                voice.set_param(0, 0.0001);
+            }
+            let mut block = [[0.0; 2]; 24];
+            for _ in 0..125 {
+                mixer.render(&mut block, 3000.0);
+            }
+            voice.set_param(0, 120.0);
+            let mut next = [[0.0; 2]; 2250];
+            mixer.render(&mut next, 3000.0);
+            // Almost a whole beat remains. At 120 bpm it should arrive about 0.5 s later.
+            assert_eq!(rms(&next[..1200])[0], 0.0);
+            assert!(rms(&next[1200..])[0] > 0.01, "live = {live}");
+        }
     }
 
     #[test]
