@@ -2,7 +2,7 @@
 
 `bindings/unity/com.iamkaf.ds5-native` is a Unity package (UPM) over the C ABI. It contains the
 C# binding, a `DualSenseManager` component that handles hotplug and cleanup, and helpers that take
-Unity types. Version 0.2.0 requires Unity 2021.3 or newer.
+Unity types. Version 0.4.0 requires Unity 2021.3 or newer.
 
 Supported: Windows x86_64, Linux x86_64 and macOS (Intel and Apple silicon), as standalone players
 and in the editor, with the Mono and IL2CPP scripting backends. Other platforms (mobile, consoles,
@@ -84,7 +84,8 @@ thread:
 - `Connected(Controller)`: a controller appeared, or came back after a disconnect.
   Controllers already plugged in at start are reported too.
 - `Disconnected(Controller)`: the controller was lost. The object stays valid and is passed to
-  `Connected` again on return, with its output state and haptics intact.
+  `Connected` again on return, with its output state and haptics intact. A controller is known again
+  by its Bluetooth address; one whose address could not be read returns as a new object.
 - `OpenFailed(string message, bool permissionDenied)`: a device was found but could not be opened.
 
 `Controllers` lists every controller seen, and `Primary` is the first one currently connected.
@@ -162,7 +163,7 @@ thread.
 ## Building the package
 
 ```sh
-bindings/unity/pack.sh --strict <dir-with-the-three-libraries> com.iamkaf.ds5-native-0.2.0.tgz
+bindings/unity/pack.sh --strict <dir-with-the-three-libraries> com.iamkaf.ds5-native-0.4.0.tgz
 ```
 
 The script searches the directory recursively for `ds5native.dll`, `libds5native.so` and

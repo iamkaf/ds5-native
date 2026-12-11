@@ -60,7 +60,8 @@ namespace Ds5Native.Integration
         public string Error { get; private set; }
 
         /// <summary>Every controller seen so far, connected or not. A controller that disconnects stays in
-        /// the list and becomes usable again when it reconnects.</summary>
+        /// the list and becomes usable again when it reconnects (unless its Bluetooth address could not be
+        /// read: then it returns as a new controller).</summary>
         public IReadOnlyList<Controller> Controllers => _controllers;
 
         /// <summary>The first controller that is currently connected, or null.</summary>
@@ -204,11 +205,15 @@ namespace Ds5Native.Integration
         }
 
         // The hub hands out a new handle for every event, all referring to the same device. Find the
-        // controller we already track: by Bluetooth address when there is one, otherwise by connection
-        // state (exact when a single controller is attached, the common case).
+        // controller we already track, or return null for a new one. Connected is always new: the hub
+        // raises it only for a controller it has not seen. Otherwise match by Bluetooth address. All
+        // handles for one controller read the same info, so the one we track has the event's address,
+        // or none when the event has none; an address nobody tracked has is a new controller. Without
+        // an address (the pairing read failed and there is no serial), guess among the tracked
+        // controllers without one: the only one, else the first in the expected connection state.
         private Controller Resolve(HubEvent e, bool expectConnected)
         {
-            if (e.Controller == null || _controllers.Count == 0)
+            if (e.Controller == null || e.Kind == HubEventKind.Connected)
             {
                 return null;
             }
@@ -222,19 +227,14 @@ namespace Ds5Native.Integration
                         return _controllers[i];
                     }
                 }
+                return null;
             }
-            if (_controllers.Count == 1)
+            var candidates = _controllers.FindAll(c => MacOf(c) == null);
+            if (candidates.Count == 1)
             {
-                return _controllers[0];
+                return candidates[0];
             }
-            for (int i = 0; i < _controllers.Count; i++)
-            {
-                if (_controllers[i].IsConnected == expectConnected)
-                {
-                    return _controllers[i];
-                }
-            }
-            return null;
+            return candidates.Find(c => c.IsConnected == expectConnected);
         }
 
         private static string MacOf(Controller c)
