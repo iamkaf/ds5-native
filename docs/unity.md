@@ -180,5 +180,5 @@ dotnet build bindings/unity/verify/Runtime.Verify.csproj
 dotnet run --project bindings/unity/verify/Offline -c Release
 ```
 
-The files under `Runtime/Unity/` depend on `UnityEngine` and are compiled only by Unity, not by
-this verification.
+The offline checks also run `DualSenseManager` against simulated hub events and stand-ins for
+Unity APIs. The player loop and `DualSenseHaptics` still require Unity.

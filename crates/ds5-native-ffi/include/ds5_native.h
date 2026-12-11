@@ -306,6 +306,8 @@ ds5_status ds5_controller_open_first(ds5_controller **out);
 ds5_status ds5_controller_open_first_grabbed(ds5_controller **out);
 void ds5_controller_free(ds5_controller *c);
 int ds5_controller_is_connected(const ds5_controller *c);
+/* Nonzero if both handles share a controller, even after disconnection. Null never matches. */
+int ds5_controller_same_as(const ds5_controller *a, const ds5_controller *b);
 ds5_status ds5_controller_info(const ds5_controller *c, ds5_info *out);
 void ds5_controller_input(const ds5_controller *c, ds5_input *out);
 /* Copies the reports received since *cursor into out (oldest first) and advances the cursor;

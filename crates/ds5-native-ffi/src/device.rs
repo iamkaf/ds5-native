@@ -100,6 +100,18 @@ pub unsafe extern "C" fn ds5_controller_is_connected(c: *const ds5_controller) -
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn ds5_controller_same_as(
+    a: *const ds5_controller,
+    b: *const ds5_controller,
+) -> c_int {
+    // SAFETY: both handles are valid or null.
+    let (Some(a), Some(b)) = (unsafe { ctl(a) }, unsafe { ctl(b) }) else {
+        return 0;
+    };
+    a.same_as(b) as c_int
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ds5_controller_info(
     c: *const ds5_controller,
     out: *mut ds5_info,

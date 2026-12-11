@@ -160,6 +160,7 @@ namespace Ds5Native
         [DllImport(Lib, CallingConvention = Cdecl)] internal static extern Status ds5_controller_open_first_grabbed(out IntPtr c);
         [DllImport(Lib, CallingConvention = Cdecl)] internal static extern void ds5_controller_free(IntPtr c);
         [DllImport(Lib, CallingConvention = Cdecl)] internal static extern int ds5_controller_is_connected(ControllerHandle c);
+        [DllImport(Lib, CallingConvention = Cdecl)] internal static extern int ds5_controller_same_as(ControllerHandle a, ControllerHandle b);
         [DllImport(Lib, CallingConvention = Cdecl)] internal static extern Status ds5_controller_info(ControllerHandle c, NativeInfo* info);
         [DllImport(Lib, CallingConvention = Cdecl)] internal static extern void ds5_controller_input(ControllerHandle c, NativeInput* output);
         [DllImport(Lib, CallingConvention = Cdecl)] internal static extern UIntPtr ds5_controller_read_inputs(ControllerHandle c, ulong* cursor, NativeInput* output, UIntPtr cap);

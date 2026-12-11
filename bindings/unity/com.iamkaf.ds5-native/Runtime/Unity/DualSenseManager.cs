@@ -84,7 +84,7 @@ namespace Ds5Native.Integration
         /// that were already plugged in when the manager started are reported here too.</summary>
         public event Action<Controller> Connected;
 
-        /// <summary>A controller disconnected. The object stays valid and is raised through <see cref="Connected"/> again when it returns.</summary>
+        /// <summary>A controller disconnected. The object stays valid. See <see cref="Controllers"/> for how reconnection works.</summary>
         public event Action<Controller> Disconnected;
 
         /// <summary>A controller was found but could not be opened: the message, and whether the OS denied access
@@ -147,41 +147,16 @@ namespace Ds5Native.Integration
             {
                 case HubEventKind.Connected:
                 case HubEventKind.Reconnected:
-                {
-                    Controller known = Resolve(e, expectConnected: true);
-                    if (known == null)
-                    {
-                        known = e.Controller;
-                        _controllers.Add(known);
-                    }
-                    else if (!ReferenceEquals(known, e.Controller))
-                    {
-                        e.Controller.Dispose();
-                    }
-                    if (_logEvents)
-                    {
-                        Debug.Log("ds5-native: controller connected" + Describe(known));
-                    }
-                    Raise(Connected, known);
-                    break;
-                }
                 case HubEventKind.Disconnected:
                 {
-                    Controller known = Resolve(e, expectConnected: false);
-                    if (known == null)
-                    {
-                        known = e.Controller;
-                        _controllers.Add(known);
-                    }
-                    else if (!ReferenceEquals(known, e.Controller))
-                    {
-                        e.Controller.Dispose();
-                    }
+                    Controller known = Track(e);
+                    bool disconnected = e.Kind == HubEventKind.Disconnected;
                     if (_logEvents)
                     {
-                        Debug.Log("ds5-native: controller disconnected");
+                        Debug.Log(disconnected ? "ds5-native: controller disconnected"
+                            : "ds5-native: controller connected" + Describe(known));
                     }
-                    Raise(Disconnected, known);
+                    Raise(disconnected ? Disconnected : Connected, known);
                     break;
                 }
                 case HubEventKind.OpenFailed:
@@ -204,49 +179,27 @@ namespace Ds5Native.Integration
             }
         }
 
-        // The hub hands out a new handle for every event, all referring to the same device. Find the
-        // controller we already track, or return null for a new one. Connected is always new: the hub
-        // raises it only for a controller it has not seen. Otherwise match by Bluetooth address. All
-        // handles for one controller read the same info, so the one we track has the event's address,
-        // or none when the event has none; an address nobody tracked has is a new controller. Without
-        // an address (the pairing read failed and there is no serial), guess among the tracked
-        // controllers without one: the only one, else the first in the expected connection state.
-        private Controller Resolve(HubEvent e, bool expectConnected)
+        // Each event owns a fresh handle. Match the underlying hub entry, even if multiple
+        // controllers have no address and have disconnected before we poll their events.
+        private Controller Track(HubEvent e)
         {
-            if (e.Controller == null || e.Kind == HubEventKind.Connected)
+            if (e.Kind != HubEventKind.Connected)
             {
-                return null;
-            }
-            string mac = MacOf(e.Controller);
-            if (mac != null)
-            {
-                for (int i = 0; i < _controllers.Count; i++)
+                foreach (Controller known in _controllers)
                 {
-                    if (MacOf(_controllers[i]) == mac)
+                    if (ReferenceEquals(known, e.Controller))
                     {
-                        return _controllers[i];
+                        return known;
+                    }
+                    if (known.SameAs(e.Controller))
+                    {
+                        e.Controller.Dispose();
+                        return known;
                     }
                 }
-                return null;
             }
-            var candidates = _controllers.FindAll(c => MacOf(c) == null);
-            if (candidates.Count == 1)
-            {
-                return candidates[0];
-            }
-            return candidates.Find(c => c.IsConnected == expectConnected);
-        }
-
-        private static string MacOf(Controller c)
-        {
-            try
-            {
-                return c.Info.MacString;
-            }
-            catch (Ds5Exception)
-            {
-                return null;
-            }
+            _controllers.Add(e.Controller);
+            return e.Controller;
         }
 
         private static string Describe(Controller c)

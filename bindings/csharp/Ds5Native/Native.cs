@@ -157,6 +157,7 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] internal static partial Status ds5_controller_open_first_grabbed(out nint c);
     [LibraryImport(Lib)] internal static partial void ds5_controller_free(nint c);
     [LibraryImport(Lib)] internal static partial int ds5_controller_is_connected(ControllerHandle c);
+    [LibraryImport(Lib)] internal static partial int ds5_controller_same_as(ControllerHandle a, ControllerHandle b);
     [LibraryImport(Lib)] internal static partial Status ds5_controller_info(ControllerHandle c, out NativeInfo info);
     [LibraryImport(Lib)] internal static partial void ds5_controller_input(ControllerHandle c, out NativeInput output);
     [LibraryImport(Lib)] internal static partial nuint ds5_controller_read_inputs(ControllerHandle c, ref ulong cursor, NativeInput* output, nuint cap);

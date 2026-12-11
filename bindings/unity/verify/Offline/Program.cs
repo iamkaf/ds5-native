@@ -63,6 +63,7 @@ internal static class Program
         SessionReports();
         InvalidArguments();
         Handles();
+        Ds5Native.Integration.ManagerTests.Run(Check);
 
         Console.WriteLine(_failures == 0 ? "All offline checks passed." : $"{_failures} offline check(s) failed.");
         return _failures == 0 ? 0 : 1;
@@ -291,6 +292,9 @@ internal static class Program
 
     private static void Handles()
     {
+        using var missing = new Controller(IntPtr.Zero);
+        Check(!missing.SameAs(missing), "null native controller handles never match");
+
         var engine = new Engine();
         Haptics haptics = engine.Haptics;
         engine.Dispose();

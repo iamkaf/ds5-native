@@ -84,8 +84,9 @@ while (ds5_hub_poll_event(hub, &ev)) {
 }
 ```
 
-A reconnected controller is the same physical controller with its lights, triggers and
-playing haptics restored.
+Each event gives you a fresh handle. Use `ds5_controller_same_as(a, b)` to match it to one you
+kept, even if the controller lacks a Bluetooth address. Free each handle once. A reconnected
+controller keeps its lights, triggers and playing haptics.
 
 ## Bring your own HID: sessions
 

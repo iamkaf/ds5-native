@@ -1050,6 +1050,15 @@ mod tests {
     }
 
     #[test]
+    fn disconnected_controllers_have_distinct_identities() {
+        let a = Controller::detached(Options::default());
+        let b = Controller::detached(Options::default());
+        let event = b.clone();
+        assert!(!a.same_as(&event));
+        assert!(b.same_as(&event));
+    }
+
+    #[test]
     fn detached_controller_buffers_requests() {
         let c = Controller::detached(Options::default());
         assert!(!c.is_connected());

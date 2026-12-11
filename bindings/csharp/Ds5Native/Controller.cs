@@ -43,6 +43,9 @@ public sealed class Controller : IDisposable
 
     public bool IsConnected => Native.ds5_controller_is_connected(_handle) != 0;
 
+    /// <summary>Whether both handles share the same controller in the hub, even after disconnection.</summary>
+    public bool SameAs(Controller? other) => other != null && Native.ds5_controller_same_as(_handle, other._handle) != 0;
+
     public DeviceInfo Info
     {
         get
