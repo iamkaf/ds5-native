@@ -54,8 +54,8 @@ impl Foot {
     }
 }
 
-fn noise_burst(cutoff: f32, attack: f32, decay: f32) -> impl Source + Clone {
-    synth::noise().lowpass(cutoff).envelope(Envelope::percussive(attack, decay))
+fn noise_burst(noise: synth::Noise, cutoff: f32, decay: f32) -> impl Source + Clone {
+    noise.lowpass(cutoff).envelope(Envelope::percussive(0.0, decay))
 }
 
 /// A single footstep on `surface`. `weight` `0.0..=1.0` scales how heavy the step feels.
@@ -63,19 +63,20 @@ pub fn footstep(surface: Surface, foot: Foot, weight: f32) -> Box<dyn Source> {
     let w = weight.clamp(0.0, 1.0);
     let s: Box<dyn Source> = match surface {
         Surface::Concrete => synth::ping(140.0, 0.035)
-            .mix(noise_burst(900.0, 0.0, 0.015).gain(0.35))
+            .mix(noise_burst(synth::noise().mono(), 900.0, 0.015).gain(0.35))
             .then(synth::ping(160.0, 0.025).gain(0.5).delay(0.04))
             .boxed(),
         Surface::Wood => synth::ping(95.0, 0.07)
             .mix(synth::ping(190.0, 0.03).gain(0.3))
-            .mix(noise_burst(600.0, 0.0, 0.01).gain(0.2))
+            .mix(noise_burst(synth::noise().mono(), 600.0, 0.01).gain(0.2))
             .boxed(),
         Surface::Metal => synth::ping(230.0, 0.16)
             .mix(synth::ping(410.0, 0.09).gain(0.35))
-            .mix(noise_burst(1500.0, 0.0, 0.01).gain(0.3))
+            .mix(noise_burst(synth::noise().mono(), 1500.0, 0.01).gain(0.3))
             .gain(0.8)
             .boxed(),
         Surface::Grass => synth::brown_noise()
+            .mono()
             .lowpass(300.0)
             .envelope(Envelope::percussive(0.012, 0.11))
             .gain(0.9)
@@ -86,7 +87,7 @@ pub fn footstep(surface: Surface, foot: Foot, weight: f32) -> Box<dyn Source> {
             freq: (160.0, 340.0),
             decay: (0.006, 0.016),
             level: 0.55,
-            spread: 0.3,
+            spread: 0.0,
         })
         .mix(synth::ping(70.0, 0.06).gain(0.4))
         .boxed(),
@@ -96,10 +97,14 @@ pub fn footstep(surface: Surface, foot: Foot, weight: f32) -> Box<dyn Source> {
             freq: (120.0, 220.0),
             decay: (0.005, 0.012),
             level: 0.3,
-            spread: 0.2,
+            spread: 0.0,
         })
         .mix(
-            synth::brown_noise().lowpass(200.0).envelope(Envelope::percussive(0.01, 0.1)).gain(0.5),
+            synth::brown_noise()
+                .mono()
+                .lowpass(200.0)
+                .envelope(Envelope::percussive(0.01, 0.1))
+                .gain(0.5),
         )
         .boxed(),
         Surface::Snow => grains(GrainSpec {
@@ -108,11 +113,12 @@ pub fn footstep(surface: Surface, foot: Foot, weight: f32) -> Box<dyn Source> {
             freq: (180.0, 260.0),
             decay: (0.004, 0.01),
             level: 0.4,
-            spread: 0.2,
+            spread: 0.0,
         })
         .mix(synth::sine(55.0).envelope(Envelope::percussive(0.03, 0.12)).gain(0.4))
         .boxed(),
         Surface::Water => synth::noise()
+            .mono()
             .lowpass(500.0)
             .envelope(Envelope::percussive(0.004, 0.22))
             .mix(synth::ping(60.0, 0.1).gain(0.5))
@@ -121,6 +127,7 @@ pub fn footstep(surface: Surface, foot: Foot, weight: f32) -> Box<dyn Source> {
             .envelope(Envelope::percussive(0.02, 0.14))
             .mix(
                 synth::brown_noise()
+                    .mono()
                     .lowpass(150.0)
                     .envelope(Envelope::percussive(0.03, 0.15))
                     .gain(0.5),
@@ -269,14 +276,16 @@ pub fn impact(strength: f32) -> impl Source {
     let s = strength.clamp(0.0, 1.0);
     synth::ping(55.0, 0.1 + 0.2 * s)
         .mix(synth::ping(110.0, 0.05).gain(0.4))
-        .mix(noise_burst(1500.0, 0.0, 0.02).gain(0.5))
+        .mix(noise_burst(synth::noise().mono(), 1500.0, 0.02).gain(0.5))
         .gain(0.3 + 0.7 * s)
 }
 
 /// A light hit: a punch landing, a bullet hitting cover, a door knock.
 pub fn hit(strength: f32) -> impl Source {
     let s = strength.clamp(0.0, 1.0);
-    synth::ping(180.0, 0.03).mix(noise_burst(2000.0, 0.0, 0.008).gain(0.6)).gain(0.3 + 0.7 * s)
+    synth::ping(180.0, 0.03)
+        .mix(noise_burst(synth::noise().mono(), 2000.0, 0.008).gain(0.6))
+        .gain(0.3 + 0.7 * s)
 }
 
 /// An explosion: crack, a long sub-bass boom, then debris. About 2 s.
@@ -286,7 +295,7 @@ pub fn hit(strength: f32) -> impl Source {
 pub fn explosion(strength: f32) -> impl Source {
     let s = strength.clamp(0.0, 1.0);
     let len = 0.6 + 1.2 * s;
-    let crack = noise_burst(2500.0, 0.0, 0.05).gain(0.9);
+    let crack = noise_burst(synth::noise(), 2500.0, 0.05).gain(0.9);
     let boom = synth::sine(38.0).mix(synth::sine(52.0).gain(0.5)).envelope(Envelope {
         attack: 0.01,
         hold: 0.08,
@@ -409,8 +418,12 @@ pub fn automatic_fire(gun: Gun, rounds_per_minute: f32) -> impl Source {
 /// A magazine change: release click, insert thunk, charging handle.
 pub fn reload() -> impl Source {
     synth::ping(320.0, 0.015)
-        .mix(noise_burst(3000.0, 0.0, 0.004).gain(0.3))
-        .then(synth::ping(120.0, 0.05).mix(noise_burst(1500.0, 0.0, 0.01).gain(0.4)).delay(0.35))
+        .mix(noise_burst(synth::noise(), 3000.0, 0.004).gain(0.3))
+        .then(
+            synth::ping(120.0, 0.05)
+                .mix(noise_burst(synth::noise(), 1500.0, 0.01).gain(0.4))
+                .delay(0.35),
+        )
         .then(
             synth::noise()
                 .lowpass(1200.0)
@@ -422,7 +435,7 @@ pub fn reload() -> impl Source {
 
 /// The click of an empty chamber.
 pub fn dry_fire() -> impl Source {
-    synth::ping(380.0, 0.012).mix(noise_burst(4000.0, 0.0, 0.003).gain(0.3)).gain(0.7)
+    synth::ping(380.0, 0.012).mix(noise_burst(synth::noise(), 4000.0, 0.003).gain(0.3)).gain(0.7)
 }
 
 /// Re-plays a copy of `template` at a steady rate, letting tails overlap. Copies come
@@ -821,20 +834,21 @@ mod tests {
         }
     }
 
+    const SURFACES: [Surface; 9] = [
+        Surface::Concrete,
+        Surface::Wood,
+        Surface::Metal,
+        Surface::Grass,
+        Surface::Gravel,
+        Surface::Sand,
+        Surface::Snow,
+        Surface::Water,
+        Surface::Mud,
+    ];
+
     #[test]
     fn one_shots_finish_and_are_felt() {
-        let surfaces = [
-            Surface::Concrete,
-            Surface::Wood,
-            Surface::Metal,
-            Surface::Grass,
-            Surface::Gravel,
-            Surface::Sand,
-            Surface::Snow,
-            Surface::Water,
-            Surface::Mud,
-        ];
-        for s in surfaces {
+        for s in SURFACES {
             let (len, e) = energy(footstep(s, Foot::Left, 1.0), 3000, 5.0);
             assert!(len < 3000, "{s:?} too long: {len}");
             assert!(e > 0.02, "{s:?} too weak: {e}");
@@ -861,10 +875,29 @@ mod tests {
     }
 
     #[test]
-    fn footsteps_follow_the_foot() {
-        let out = render_offline(footstep(Surface::Wood, Foot::Right, 1.0), 3000, 1.0);
-        let r = rms(&out);
-        assert!(r[1] > r[0] * 1.2, "{r:?}");
+    fn footsteps_pan_one_texture_to_both_grips() {
+        for rate in [3000, 48000] {
+            for surface in SURFACES {
+                for (foot, near) in [(Foot::Left, 0), (Foot::Right, 1)] {
+                    let out = render_offline(footstep(surface, foot, 1.0), rate, 1.0);
+                    assert!(out.iter().any(|f| f[near] != 0.0));
+                    assert!(
+                        out.iter().all(|f| (f[1 - near] - f[near] * 0.65).abs() < 1e-6),
+                        "{surface:?} {foot:?} at {rate} Hz"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn impacts_share_a_texture_but_weather_stays_wide() {
+        for effect in [impact(1.0).boxed(), hit(1.0).boxed()] {
+            assert!(render_offline(effect, 3000, 1.0).iter().all(|f| f[0] == f[1]));
+        }
+        for effect in [wind(1.0).boxed(), rain(1.0).boxed()] {
+            assert!(render_offline(effect, 3000, 1.0).iter().any(|f| f[0] != f[1]));
+        }
     }
 
     #[test]

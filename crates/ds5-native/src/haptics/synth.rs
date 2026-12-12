@@ -131,18 +131,31 @@ pub enum NoiseColor {
     Brown,
 }
 
-/// Noise, independent on each grip.
+/// Noise, independent on each grip by default.
 #[derive(Clone, Debug)]
 pub struct Noise {
     color: NoiseColor,
     rng: Rng,
     state: [f32; 2],
     phase: f32,
+    mono: bool,
 }
 
 impl Noise {
     fn new(color: NoiseColor, rng: Rng) -> Self {
-        Self { color, rng, state: [0.0; 2], phase: 1.0 }
+        Self { color, rng, state: [0.0; 2], phase: 1.0, mono: false }
+    }
+
+    /// Use one noise signal for both grips, so panning moves a single texture.
+    pub fn mono(mut self) -> Self {
+        self.mono = true;
+        self.state[1] = self.state[0];
+        self
+    }
+
+    fn draw(&mut self) -> Frame {
+        let left = self.rng.bipolar();
+        [left, if self.mono { left } else { self.rng.bipolar() }]
     }
 }
 
@@ -155,7 +168,7 @@ impl Source for Noise {
             for f in out {
                 if self.phase >= 1.0 {
                     self.phase -= 1.0;
-                    self.state = [self.rng.bipolar(), self.rng.bipolar()];
+                    self.state = self.draw();
                 }
                 *f = self.state;
                 self.phase += step;
@@ -167,8 +180,8 @@ impl Source for Noise {
         let leak = (-TAU * 8.0 / ctx.rate).exp();
         let scale = (1.0 - leak * leak).sqrt() * 1.6;
         for f in out.iter_mut() {
-            for c in 0..2 {
-                self.state[c] = self.state[c] * leak + self.rng.bipolar() * scale;
+            for (c, w) in self.draw().into_iter().enumerate() {
+                self.state[c] = self.state[c] * leak + w * scale;
                 f[c] = self.state[c].clamp(-1.0, 1.0);
             }
         }

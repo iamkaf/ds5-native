@@ -63,7 +63,8 @@ use ds5_native::haptics::{Envelope, SourceExt, synth};
 // Tones and noise (play forever until shaped)
 synth::sine(60.0);
 synth::square(40.0);
-synth::noise();          // white
+synth::noise();          // white, clocked at 3 kHz on both transports
+synth::noise().mono().pan(-0.35); // one texture, louder on the left
 synth::brown_noise();    // low rumble
 synth::sweep(30.0, 300.0, 0.5); // finishes by itself
 synth::ping(55.0, 0.2);         // struck resonance, finishes by itself
@@ -83,6 +84,10 @@ synth::ping(80.0, 0.1)
 // Layers
 synth::sine(40.0).duration(1.0).mix(synth::noise().lowpass(300.0).gain(0.2).duration(1.0));
 ```
+
+White and brown noise are independent on each grip by default, as in wind and rain.
+Use `.mono()` before panning to place one sound between the grips. Footsteps, impacts
+and hits already do this.
 
 Every combinator is a zero-allocation wrapper, apart from `boxed()` and `Layer`.
 
