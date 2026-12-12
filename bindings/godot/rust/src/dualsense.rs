@@ -432,6 +432,23 @@ impl DualSense {
     // ---- Haptics --------------------------------------------------------------------------
 
     /// Plays a library effect (see `effect_names()`) on the grips. `args` are the effect's
+    /// Play with priority and ducking from the first frame. Times are in seconds.
+    #[func]
+    fn with_ducking(
+        &self,
+        priority: i32,
+        amount: f64,
+        attack: f64,
+        release: f64,
+    ) -> Gd<engine::DualSenseHaptics> {
+        engine::DualSenseHaptics::wrap(self.pad.haptics().with_ducking(
+            priority,
+            amount as f32,
+            attack as f32,
+            release as f32,
+        ))
+    }
+
     /// positional arguments; missing ones take defaults. Returns null for an unknown name.
     #[func]
     fn play_effect(

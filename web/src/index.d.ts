@@ -118,6 +118,9 @@ export interface ToneOptions {
 
 export declare class Haptics {
   private constructor();
+  /** Sets initial priority (-2147483648..2147483647), amount (0..1) and ramp times in seconds
+   * for all voices started through this view of the same mixer. */
+  withDucking(priority: number, amount: number, attack: number, release: number): Haptics;
   /**
    * Plays a library effect. Arguments by effect:
    * footstep [surface, foot (0 left, 1 right), weight 0..1]; impact/hit/explosion [strength];

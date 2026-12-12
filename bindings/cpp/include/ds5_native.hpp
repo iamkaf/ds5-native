@@ -445,6 +445,11 @@ public:
 
     explicit operator bool() const noexcept { return static_cast<bool>(h_); }
 
+    /// A handle to this mixer that sets priority and ducking before queuing each voice.
+    Haptics with_ducking(std::int32_t priority, float amount, float attack, float release) const {
+        return wrap(ds5_haptics_with_ducking(h_.get(), priority, amount, attack, release), "haptics");
+    }
+
     /// Plays a library effect; missing arguments use the effect's defaults (see ds5_effect).
     Voice play(Effect effect) { return play(effect, nullptr, 0); }
     Voice play(Effect effect, std::initializer_list<float> args) { return play(effect, args.begin(), args.size()); }

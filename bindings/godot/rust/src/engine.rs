@@ -144,3 +144,61 @@ pub fn play_pcm(
     let clip = Clip::from_frames(data, rate as u32);
     Some(DualSenseVoice::wrap(if looped { h.play(clip.looped()) } else { h.play(clip.play()) }))
 }
+
+/// A reusable set of playback defaults for one mixer.
+#[derive(GodotClass)]
+#[class(base=RefCounted, no_init)]
+pub struct DualSenseHaptics {
+    haptics: Haptics,
+    base: Base<RefCounted>,
+}
+
+impl DualSenseHaptics {
+    pub fn wrap(haptics: Haptics) -> Gd<Self> {
+        Gd::from_init_fn(|base| Self { haptics, base })
+    }
+}
+
+#[godot_api]
+impl DualSenseHaptics {
+    /// Same arguments as `DualSense.play_effect`.
+    #[func]
+    fn play_effect(
+        &self,
+        name: GString,
+        #[opt(default = &PackedFloat32Array::new())] args: PackedFloat32Array,
+    ) -> Option<Gd<DualSenseVoice>> {
+        play_effect(&self.haptics, &name.to_string(), &args)
+    }
+
+    #[func]
+    fn play_tone(
+        &self,
+        frequency: f64,
+        duration: f64,
+        #[opt(default = 0.8)] gain: f64,
+        #[opt(default = 0.0)] pan: f64,
+        #[opt(default = 0)] wave: i64,
+    ) -> Option<Gd<DualSenseVoice>> {
+        play_tone(&self.haptics, frequency, duration, gain, pan, wave)
+    }
+
+    #[func]
+    fn play_wav(
+        &self,
+        wav: PackedByteArray,
+        #[opt(default = false)] looped: bool,
+    ) -> Option<Gd<DualSenseVoice>> {
+        play_wav(&self.haptics, &wav, looped)
+    }
+
+    #[func]
+    fn play_pcm(
+        &self,
+        frames: PackedVector2Array,
+        rate: i64,
+        #[opt(default = false)] looped: bool,
+    ) -> Option<Gd<DualSenseVoice>> {
+        play_pcm(&self.haptics, &frames, rate, looped)
+    }
+}

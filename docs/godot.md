@@ -2,12 +2,13 @@
 
 `bindings/godot` is a GDExtension for Godot 4.3 and later. It is written in Rust with
 [godot-rust](https://godot-rust.github.io) and links the `ds5-native` crate directly, so it does
-not need the C library. It adds four classes:
+not need the C library. It adds five classes.
 
 | Class | Base | Purpose |
 | -- | -- | -- |
 | `DualSenseHub` | `Node` | Finds controllers, keeps one `DualSense` per physical controller, emits signals. |
 | `DualSense` | `RefCounted` | One controller: input, lights, adaptive triggers, haptics, speaker. |
+| `DualSenseHaptics` | `RefCounted` | Playback with a shared priority and ducking settings. |
 | `DualSenseVoice` | `RefCounted` | A playing haptic or speaker sound: gain, pan, parameters, stop. |
 | `DualSenseOfflineEngine` | `RefCounted` | The haptics engine without a controller, for previews and tests. |
 
@@ -201,6 +202,11 @@ Other sources:
 - `play_pcm(frames: PackedVector2Array, rate, looped = false)`: x is the left grip, y the right,
   -1 to 1.
 - `stop_all_haptics()` and `set_haptics_gain(gain)` (a player-facing intensity setting; 1 is full).
+
+On a controller or offline engine, `var kicks = pad.with_ducking(1, 0.6, 0.005, 0.15)`
+sets the priority, reduction, attack and release for voices from that handle.
+`kicks.play_effect("impact")` applies them from the first frame. The same handle
+also supports `play_tone`, `play_pcm` and `play_wav`.
 
 `DualSenseVoice` has `set_gain(g)`, `set_pan(p)` (-1 left grip only, 1 right grip only),
 `set_priority(priority)`, `set_ducking(amount, attack, release)`, `set_param(index, value)`

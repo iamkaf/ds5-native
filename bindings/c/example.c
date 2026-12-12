@@ -65,6 +65,12 @@ static int offline(void) {
     CHECK(frames[0] == 0.25f && frames[1] == 0.25f && frames[2] == 0.5f, "duck and release");
     ds5_voice_free(voice);
 
+    ds5_haptics *kicks = ds5_haptics_with_ducking(h, 1, 0.5f, 0.0f, 0.0f);
+    CHECK(ds5_haptics_play_pcm(kicks, kick, 1, 3000, 0, NULL) == DS5_OK, "configured kick");
+    ds5_haptics_free(kicks);
+    ds5_engine_render(engine, frames, 2, 3000.0f);
+    CHECK(frames[0] == 0.25f && frames[2] == 0.5f, "duck from the first frame");
+
     /* Errors carry a message. */
     CHECK(ds5_haptics_play_effect(h, (ds5_effect)999, NULL, 0, NULL) == DS5_ERR_INVALID_ARGUMENT,
           "bad effect accepted");

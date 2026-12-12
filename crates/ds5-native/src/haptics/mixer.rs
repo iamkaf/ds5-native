@@ -41,6 +41,16 @@ struct Ducking {
     release: f32,
 }
 
+impl Ducking {
+    fn new(amount: f32, attack: f32, release: f32) -> Option<Self> {
+        (amount.is_finite() && attack.is_finite() && release.is_finite()).then(|| Self {
+            amount: amount.clamp(0.0, 1.0),
+            attack: attack.max(0.0),
+            release: release.max(0.0),
+        })
+    }
+}
+
 #[derive(Debug)]
 struct VoiceState {
     gain: AtomicF32,
@@ -82,12 +92,8 @@ impl Voice {
     /// linear ramp times in seconds. Zero is immediate. Non-finite settings are ignored.
     /// Overlapping kicks use the largest reduction, without stacking.
     pub fn set_ducking(&self, amount: f32, attack: f32, release: f32) {
-        if amount.is_finite() && attack.is_finite() && release.is_finite() {
-            *lock(&self.state.ducking) = Ducking {
-                amount: amount.clamp(0.0, 1.0),
-                attack: attack.max(0.0),
-                release: release.max(0.0),
-            };
+        if let Some(settings) = Ducking::new(amount, attack, release) {
+            *lock(&self.state.ducking) = settings;
         }
     }
 
@@ -125,6 +131,7 @@ impl Voice {
 
 struct Pending {
     source: Box<dyn Source>,
+    initial_ducking: Ducking,
     state: Arc<VoiceState>,
     epoch: u64,
 }
@@ -159,6 +166,8 @@ impl Default for AtomicF32 {
 #[derive(Clone)]
 pub struct Haptics {
     shared: Arc<Shared>,
+    priority: i32,
+    ducking: Ducking,
 }
 
 impl std::fmt::Debug for Haptics {
@@ -195,7 +204,20 @@ impl Haptics {
             epoch: 0,
             scratch: vec![[0.0; 2]; BLOCK].into_boxed_slice(),
         };
-        (Haptics { shared }, mixer)
+        (Haptics { shared, priority: 0, ducking: Ducking::default() }, mixer)
+    }
+
+    /// Returns a handle to this mixer that sets priority and ducking before queuing
+    /// each voice, including boxed sources. The original handle stays unchanged.
+    /// See [`Voice::set_ducking`] for the ramp settings. Non-finite settings leave
+    /// ducking off. Use an amount of zero to set priority alone.
+    #[must_use]
+    pub fn with_ducking(&self, priority: i32, amount: f32, attack: f32, release: f32) -> Self {
+        Self {
+            shared: self.shared.clone(),
+            priority,
+            ducking: Ducking::new(amount, attack, release).unwrap_or_default(),
+        }
     }
 
     /// Starts playing `source` and returns its handle.
@@ -209,8 +231,8 @@ impl Haptics {
         let state = Arc::new(VoiceState {
             gain: AtomicF32::new(1.0),
             pan: AtomicF32::new(0.0),
-            priority: AtomicI32::new(0),
-            ducking: Mutex::default(),
+            priority: AtomicI32::new(self.priority),
+            ducking: Mutex::new(self.ducking),
             params: std::array::from_fn(|_| AtomicF32::new(f32::NAN)),
             stop: AtomicF32::new(f32::NAN),
             finished: AtomicBool::new(false),
@@ -222,7 +244,7 @@ impl Haptics {
             // the mixer itself: the oldest queued voices give way.
             let dropped = if pending.len() >= MAX_VOICES { Some(pending.remove(0)) } else { None };
             let epoch = self.shared.epoch.load(Ordering::Acquire);
-            pending.push(Pending { source, state, epoch });
+            pending.push(Pending { source, state, epoch, initial_ducking: self.ducking });
             self.shared.queued.store(pending.len(), Ordering::Release);
             dropped
         };
@@ -470,7 +492,7 @@ impl Mixer {
                 fade: None,
                 hold: 0.0,
                 priority: 0,
-                settings: Ducking::default(),
+                settings: p.initial_ducking,
                 duck: Reduction::default(),
             });
         }
@@ -569,6 +591,19 @@ mod tests {
         let mut out = vec![[0.0; 2]; frames];
         m.render(&mut out, 3000.0);
         out
+    }
+
+    #[test]
+    fn one_frame_kick_is_configured_before_the_renderer_can_take_it() {
+        let (h, mut m) = Haptics::new();
+        h.play(synth::constant(0.5).pan(-1.0));
+        let kicks = h.with_ducking(1, 0.5, 0.0, 0.0);
+        let kick = kicks.play(crate::haptics::from_fn(|t, _| (t == 0.0).then_some([0.0, 0.25])));
+        // A setter can be writing by the time the renderer first sees the voice.
+        let _updating = lock(&kick.state.ducking);
+        let out = std::thread::scope(|scope| scope.spawn(|| render(&mut m, 2)).join().unwrap());
+        assert_eq!(out, [[0.25, 0.25], [0.5, 0.0]]);
+        assert!(!kick.is_playing());
     }
 
     #[test]

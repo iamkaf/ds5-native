@@ -46,13 +46,13 @@ func _init() -> void:
 
 func test_classes() -> void:
 	print("classes")
-	for c in ["DualSense", "DualSenseVoice", "DualSenseHub", "DualSenseOfflineEngine"]:
+	for c in ["DualSense", "DualSenseHaptics", "DualSenseVoice", "DualSenseHub", "DualSenseOfflineEngine"]:
 		check(ClassDB.class_exists(c), "%s is registered" % c)
 	check(ClassDB.is_parent_class("DualSenseHub", "Node"), "DualSenseHub is a Node")
 	check(ClassDB.is_parent_class("DualSense", "RefCounted"), "DualSense is a RefCounted")
 	for s in ["controller_connected", "controller_reconnected", "controller_disconnected", "open_failed"]:
 		check(ClassDB.class_has_signal("DualSenseHub", s), "signal %s" % s)
-	for m in ["is_connected", "get_left_stick", "get_r2", "set_trigger", "play_effect", "play_effect_at", "play_wav", "play_pcm", "set_haptics_gain"]:
+	for m in ["is_connected", "get_left_stick", "get_r2", "set_trigger", "play_effect", "with_ducking", "play_effect_at", "play_wav", "play_pcm", "set_haptics_gain"]:
 		check(ClassDB.class_has_method("DualSense", m), "DualSense.%s" % m)
 
 
@@ -161,6 +161,10 @@ func test_ducking() -> void:
 	kick.set_ducking(0.5, 0.0, 0.0)
 	var frames := eng.render(0.01, 3000)
 	check(frames[0] == Vector2(0.25, 0.25) and frames[1] == Vector2(0.5, 0), "kick ducks the bed and releases it")
+	var kicks := eng.with_ducking(1, 0.5, 0.0, 0.0)
+	kicks.play_pcm(PackedVector2Array([Vector2(0, 0.25)]), 3000)
+	frames = eng.render(0.01, 3000)
+	check(frames[0] == Vector2(0.25, 0.25) and frames[1] == Vector2(0.5, 0), "duck from the first frame")
 
 
 func test_tone_and_pcm() -> void:

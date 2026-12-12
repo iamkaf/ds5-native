@@ -138,6 +138,8 @@ ds5::Haptics h = pad.haptics();
 h.play(ds5::Effect::Footstep, {float(ds5::Surface::Wood), 1.0f, 0.8f});  // generic form
 h.footstep(ds5::Surface::Wood, ds5::Foot::Right, 0.8f);                    // typed helper
 h.explosion(1.0f);
+auto kicks = h.with_ducking(1, 0.6f, 0.005f, 0.15f); // priority, amount, attack, release
+kicks.impact(); // settings apply from the first frame
 
 ds5::Voice rain = h.rain(0.6f);   // looping effects run until stopped
 rain.set_gain(0.5f);

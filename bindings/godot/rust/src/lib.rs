@@ -1,6 +1,6 @@
 //! Godot 4 GDExtension for ds5-native.
 //!
-//! Classes: `DualSense`, `DualSenseVoice`, `DualSenseHub` and `DualSenseOfflineEngine`.
+//! Classes: `DualSense`, `DualSenseHaptics`, `DualSenseVoice`, `DualSenseHub` and `DualSenseOfflineEngine`.
 //! Everything that can fail reports through Godot's error log and returns null or `false`;
 //! nothing unwinds into the engine.
 

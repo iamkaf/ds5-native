@@ -29,6 +29,10 @@ public sealed class Haptics : IDisposable
         }
     }
 
+    /// <summary>Returns a disposable handle to this mixer. Voices start with these settings. Times are in seconds.</summary>
+    public Haptics WithDucking(int priority, float amount, float attack, float release)
+        => new Haptics(Native.ds5_haptics_with_ducking(_handle, priority, amount, attack, release), owned: true);
+
     /// <summary>Plays a library effect. Missing arguments use the native defaults. See the per-effect helpers for argument meaning.</summary>
     public unsafe Voice PlayEffect(Effect effect, ReadOnlySpan<float> args = default)
     {

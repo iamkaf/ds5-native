@@ -51,6 +51,23 @@ impl IRefCounted for DualSenseOfflineEngine {
 
 #[godot_api]
 impl DualSenseOfflineEngine {
+    /// Play with priority and ducking from the first frame. Times are in seconds.
+    #[func]
+    fn with_ducking(
+        &self,
+        priority: i32,
+        amount: f64,
+        attack: f64,
+        release: f64,
+    ) -> Gd<engine::DualSenseHaptics> {
+        engine::DualSenseHaptics::wrap(self.haptics.with_ducking(
+            priority,
+            amount as f32,
+            attack as f32,
+            release as f32,
+        ))
+    }
+
     /// Same arguments as `DualSense.play_effect`.
     #[func]
     fn play_effect(

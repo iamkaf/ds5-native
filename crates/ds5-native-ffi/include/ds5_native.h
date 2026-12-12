@@ -205,6 +205,11 @@ typedef struct ds5_tone {
     float pan;        /* -1 left .. 1 right */
 } ds5_tone;
 
+/* A new handle to the same mixer. Voices played through it have these settings from
+ * the first frame. Times are in seconds. Release the handle with ds5_haptics_free. */
+ds5_haptics *ds5_haptics_with_ducking(const ds5_haptics *h, int32_t priority, float amount,
+                                       float attack, float release);
+
 /* Plays a library effect with up to `nargs` arguments (missing ones use defaults). */
 ds5_status ds5_haptics_play_effect(ds5_haptics *h, ds5_effect effect, const float *args,
                                    size_t nargs, ds5_voice **voice);

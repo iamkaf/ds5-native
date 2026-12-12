@@ -75,6 +75,7 @@ test("priorities must fit a signed 32-bit integer", () => {
   assert.equal(v.setPriority(-2147483648).setPriority(2147483647), v);
   for (const value of [2147483648, -2147483649, 0.5, NaN, Infinity, "1"]) {
     assert.throws(() => v.setPriority(value), RangeError);
+    assert.throws(() => off.haptics.withDucking(value, 0.5, 0, 0), RangeError);
   }
   v.release();
   off.free();
@@ -89,6 +90,17 @@ test("a kick ducks the bed and releases it", () => {
     .setDucking(0.5, 0, 0)
     .release();
   assert.deepEqual([...off.render(2, 3000)], [0.25, 0.25, 0.5, 0]);
+  off.free();
+});
+
+test("playback defaults apply on the first frame and leave the original handle alone", () => {
+  const off = new OfflineEngine(engine);
+  const kicks = off.haptics.withDucking(1, 0.5, 0, 0);
+  off.haptics.pcm(new Float32Array([0.5, 0]), 3000, true).release();
+  kicks.pcm(new Float32Array([0, 0.25]), 3000).release();
+  assert.deepEqual([...off.render(2, 3000)], [0.25, 0.25, 0.5, 0]);
+  off.haptics.pcm(new Float32Array([0, 0.25]), 3000).release();
+  assert.deepEqual([...off.render(1, 3000)], [0.5, 0.25]);
   off.free();
 });
 

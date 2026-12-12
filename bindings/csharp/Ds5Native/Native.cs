@@ -114,6 +114,7 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] internal static partial Status ds5_trigger_encode(in NativeTriggerEffect effect, byte* output);
 
     // Haptics, voices, engine.
+    [LibraryImport(Lib)] internal static partial nint ds5_haptics_with_ducking(HapticsHandle h, int priority, float amount, float attack, float release);
     [LibraryImport(Lib)] internal static partial Status ds5_haptics_play_effect(HapticsHandle h, uint effect, float* args, nuint nargs, out nint voice);
     [LibraryImport(Lib)] internal static partial Status ds5_haptics_play_tone(HapticsHandle h, in NativeTone tone, out nint voice);
     [LibraryImport(Lib)] internal static partial Status ds5_haptics_play_pcm(HapticsHandle h, float* frames, nuint frameCount, uint rate, int loop, out nint voice);

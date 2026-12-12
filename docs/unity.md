@@ -115,6 +115,14 @@ engine.SetParam(0, currentRpm);        // live parameter 0 is rpm
 engine.Stop(0.3f);
 ```
 
+Start an impact with priority and ducking already set. The new handle shares the
+mixer and leaves the original defaults alone.
+
+```csharp
+using var kicks = pad.Haptics.WithDucking(1, 0.6f, 0.005f, 0.15f);
+kicks.Impact().Dispose();
+```
+
 The effect list and parameters are in [Haptics](haptics.md). The Unity helpers in
 `DualSenseHaptics` add:
 

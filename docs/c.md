@@ -45,6 +45,11 @@ ds5_haptics *h = ds5_controller_haptics(pad);
 float step[3] = {DS5_SURFACE_GRAVEL, 0 /* left foot */, 0.8f};
 ds5_haptics_play_effect(h, DS5_EFFECT_FOOTSTEP, step, 3, NULL);
 
+/* Set priority, amount, attack and release before queuing the impact. */
+ds5_haptics *kicks = ds5_haptics_with_ducking(h, 1, 0.6f, 0.005f, 0.15f);
+ds5_haptics_play_effect(kicks, DS5_EFFECT_IMPACT, NULL, 0, NULL);
+ds5_haptics_free(kicks);
+
 ds5_voice *engine;
 float rpm = 900;
 ds5_haptics_play_effect(h, DS5_EFFECT_ENGINE, &rpm, 1, &engine);

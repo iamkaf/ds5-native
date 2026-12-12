@@ -186,6 +186,10 @@ internal static class Program
         var block = new float[4];
         engine.Render(block, 3000f);
         Check(block[0] == 0.25f && block[1] == 0.25f && block[2] == 0.5f, "kick ducks the bed and releases it");
+        using var kicks = engine.Haptics.WithDucking(1, 0.5f, 0f, 0f);
+        kicks.PlayPcm(new float[] { 0f, 0.25f }, 3000).Dispose();
+        engine.Render(block, 3000f);
+        Check(block[0] == 0.25f && block[2] == 0.5f, "duck from the first frame");
     }
 
     private static byte[] MakeWav(int rate, short[] stereo)

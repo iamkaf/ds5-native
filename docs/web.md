@@ -47,6 +47,8 @@ rain.release();
 
 pad.haptics.tone({ freq: 60, attack: 0.005, decay: 0.25, pan: -0.5 }).release();
 pad.haptics.wav(await (await fetch("door.wav")).arrayBuffer()).release();
+const kicks = pad.haptics.withDucking(1, 0.6, 0.005, 0.15); // priority, amount, attack, release
+kicks.play("impact").release(); // settings apply from the first frame
 pad.haptics.masterGain = 0.8;   // player setting
 ```
 

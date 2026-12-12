@@ -449,6 +449,21 @@ fn play(h: *mut ds5_haptics, source: Box<dyn Source>, voice: *mut *mut ds5_voice
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn ds5_haptics_with_ducking(
+    h: *const ds5_haptics,
+    priority: i32,
+    amount: f32,
+    attack: f32,
+    release: f32,
+) -> *mut ds5_haptics {
+    // SAFETY: the caller passes a valid handle or null.
+    let Some(h) = (unsafe { h.as_ref() }) else {
+        return std::ptr::null_mut();
+    };
+    Box::into_raw(Box::new(ds5_haptics(h.0.with_ducking(priority, amount, attack, release))))
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ds5_haptics_play_effect(
     h: *mut ds5_haptics,
     effect: u32,

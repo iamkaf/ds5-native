@@ -55,14 +55,13 @@ turn the road down by 60% over 5 ms. The road returns to its current gain over 1
 let h = pad.haptics();
 let road = h.play(effects::road(20.0, 3.5).gain(0.3)); // default priority 0
 
-// On landing:
-let kick = h.play(effects::impact(1.0));
-kick.set_priority(1);
-kick.set_ducking(0.6, 0.005, 0.15);
+let impacts = h.with_ducking(1, 0.6, 0.005, 0.15); // priority, amount, attack, release
+// On each landing, the first frame already has the settings.
+impacts.play(effects::impact(1.0));
 ```
 
 Other voices at priority 1 or higher keep their level. For a mix where only the road
-should give way, set `road.set_priority(-1)` and leave the impact at priority 0.
+should give way, start the road through `h.with_ducking(-1, 0.0, 0.0, 0.0)` and set the impact priority to 0.
 
 ## A semi-automatic weapon
 

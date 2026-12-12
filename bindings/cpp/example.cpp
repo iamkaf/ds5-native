@@ -114,6 +114,9 @@ void ducking() {
     std::vector<float> block(4);
     engine.render(block, 3000.0f);
     check(block[0] == 0.25f && block[1] == 0.25f && block[2] == 0.5f, "kick ducks the bed and releases it");
+    h.with_ducking(1, 0.5f, 0.0f, 0.0f).pcm({0.0f, 0.25f}, 3000);
+    engine.render(block, 3000.0f);
+    check(block[0] == 0.25f && block[2] == 0.5f, "duck from the first frame");
 }
 
 void tone_pcm_wav() {

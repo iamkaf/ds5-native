@@ -117,6 +117,7 @@ namespace Ds5Native
         [DllImport(Lib, CallingConvention = Cdecl)] internal static extern Status ds5_trigger_encode(NativeTriggerEffect* effect, byte* output);
 
         // Haptics, voices, engine.
+        [DllImport(Lib, CallingConvention = Cdecl)] internal static extern IntPtr ds5_haptics_with_ducking(HapticsHandle h, int priority, float amount, float attack, float release);
         [DllImport(Lib, CallingConvention = Cdecl)] internal static extern Status ds5_haptics_play_effect(HapticsHandle h, uint effect, float* args, UIntPtr nargs, out IntPtr voice);
         [DllImport(Lib, CallingConvention = Cdecl)] internal static extern Status ds5_haptics_play_tone(HapticsHandle h, NativeTone* tone, out IntPtr voice);
         [DllImport(Lib, CallingConvention = Cdecl)] internal static extern Status ds5_haptics_play_pcm(HapticsHandle h, float* frames, UIntPtr frameCount, uint rate, int loop, out IntPtr voice);

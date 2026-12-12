@@ -197,14 +197,28 @@ export class Voice {
 
 /** Plays haptics into a session or an offline engine. */
 export class Haptics {
-  constructor(engine, ptr) {
+  constructor(engine, ptr, ducking = null) {
     this.e = engine;
     this.ptr = ptr;
+    this.ducking = ducking;
   }
 
-  #voice(status, what, outPtr) {
-    this.e.check(status, what);
-    return new Voice(this.e, this.e.view.getUint32(outPtr, true));
+  /** Plays through the same mixer with these settings from the first frame. */
+  withDucking(priority, amount, attack, release) {
+    checkPriority(priority);
+    return new Haptics(this.e, this.ptr, [priority, amount, attack, release]);
+  }
+
+  #voice(start, what) {
+    const { x, scratch } = this.e;
+    // Keep only JS settings between calls so the caller has no extra handle to release.
+    const h = this.ducking ? x.ds5_haptics_with_ducking(this.ptr, ...this.ducking) : this.ptr;
+    try {
+      this.e.check(start(h), what);
+      return new Voice(this.e, this.e.view.getUint32(scratch, true));
+    } finally {
+      if (this.ducking) x.ds5_haptics_free(h);
+    }
   }
 
   /**
@@ -220,9 +234,8 @@ export class Haptics {
     const v = this.e.view;
     args.slice(0, 8).forEach((a, i) => v.setFloat32(argsPtr + i * 4, a, true));
     return this.#voice(
-      x.ds5_haptics_play_effect(this.ptr, id, argsPtr, Math.min(args.length, 8), scratch),
+      (h) => x.ds5_haptics_play_effect(h, id, argsPtr, Math.min(args.length, 8), scratch),
       `play ${effect}`,
-      scratch,
     );
   }
 
@@ -244,7 +257,7 @@ export class Haptics {
     [freq, freqEnd, attack, hold, decay, gain, pan].forEach((n, i) =>
       v.setFloat32(t + 4 + i * 4, n, true),
     );
-    return this.#voice(x.ds5_haptics_play_tone(this.ptr, t, scratch), "tone", scratch);
+    return this.#voice((h) => x.ds5_haptics_play_tone(h, t, scratch), "tone");
   }
 
   /** Interleaved stereo float frames (left, right) at `rate` Hz. */
@@ -255,9 +268,8 @@ export class Haptics {
     new Float32Array(x.memory.buffer, p, frames.length).set(frames);
     try {
       return this.#voice(
-        x.ds5_haptics_play_pcm(this.ptr, p, frames.length >> 1, rate, loop ? 1 : 0, scratch),
+        (h) => x.ds5_haptics_play_pcm(h, p, frames.length >> 1, rate, loop ? 1 : 0, scratch),
         "pcm",
-        scratch,
       );
     } finally {
       x.ds5_dealloc(p, bytes);
@@ -272,9 +284,8 @@ export class Haptics {
     new Uint8Array(x.memory.buffer, p, src.length).set(src);
     try {
       return this.#voice(
-        x.ds5_haptics_play_wav(this.ptr, p, src.length, loop ? 1 : 0, scratch),
+        (h) => x.ds5_haptics_play_wav(h, p, src.length, loop ? 1 : 0, scratch),
         "wav",
-        scratch,
       );
     } finally {
       x.ds5_dealloc(p, src.length);

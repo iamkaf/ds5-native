@@ -162,6 +162,14 @@ h.StopAll();
 int active = h.ActiveVoices;
 ```
 
+Start an impact with priority and ducking already set. The new handle shares the
+mixer and leaves the original defaults alone.
+
+```csharp
+using var kicks = pad.Haptics.WithDucking(1, 0.6f, 0.005f, 0.15f);
+kicks.Impact().Dispose();
+```
+
 ### Voices and live parameters
 
 Each play call returns a `Voice`. Disposing it releases the handle but does not stop the sound;
