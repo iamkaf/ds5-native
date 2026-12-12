@@ -161,6 +161,13 @@ pub fn render_offline<S: Source>(mut source: S, rate: u32, max_seconds: f32) -> 
     out
 }
 
+// Render matched pairs of effects with identical grains and brown noise in the
+// transport test. This override is local to that test's thread.
+#[cfg(test)]
+thread_local! {
+    static NOISE_REFERENCE: std::cell::Cell<Option<(u32, bool)>> = const { std::cell::Cell::new(None) };
+}
+
 /// Small, fast pseudo-random generator (xorshift32) for noise and stochastic effects.
 #[derive(Clone, Debug)]
 pub struct Rng(u32);
@@ -173,6 +180,10 @@ impl Rng {
 
     /// Seeds from the clock and a counter, for effects that should differ each time.
     pub fn from_entropy() -> Rng {
+        #[cfg(test)]
+        if let Some((seed, _)) = NOISE_REFERENCE.get() {
+            return Rng::new(seed);
+        }
         use std::sync::atomic::{AtomicU32, Ordering};
         static COUNTER: AtomicU32 = AtomicU32::new(0x1234_5678);
         // There is no clock on wasm32-unknown-unknown; the counter alone still varies.

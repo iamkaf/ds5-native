@@ -81,8 +81,44 @@ impl Foot {
     }
 }
 
-fn noise_burst(noise: synth::Noise, cutoff: f32, decay: f32) -> impl Source + Clone {
-    noise.lowpass(cutoff).envelope(Envelope::percussive(0.0, decay))
+// Shape each draw at the noise clock before holding it. At 48 kHz, letting a
+// short envelope decay while the filter is still rising loses much of the attack.
+#[derive(Clone)]
+struct NoiseBurst {
+    source: Enveloped<Filter<synth::Noise>>,
+    phase: f32,
+    sample: Frame,
+}
+
+fn noise_burst(noise: synth::Noise, cutoff: f32, decay: f32) -> NoiseBurst {
+    NoiseBurst {
+        source: noise.lowpass(cutoff).envelope(Envelope::percussive(0.0, decay)),
+        phase: 1.0,
+        sample: [0.0; 2],
+    }
+}
+
+impl Source for NoiseBurst {
+    fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
+        if ctx.rate <= 3000.0 && self.phase >= 1.0 {
+            return self.source.render(out, ctx);
+        }
+        let clock = RenderContext::new(ctx.rate.min(3000.0));
+        let step = clock.rate / ctx.rate;
+        for (i, frame) in out.iter_mut().enumerate() {
+            if self.phase >= 1.0 {
+                self.phase -= 1.0;
+                let tick = std::slice::from_mut(&mut self.sample);
+                if self.source.render(tick, &clock) == Status::Finished(0) {
+                    out[i..].fill([0.0; 2]);
+                    return Status::Finished(i);
+                }
+            }
+            *frame = self.sample;
+            self.phase += step;
+        }
+        Status::Playing
+    }
 }
 
 /// A single footstep on `surface`. `weight` `0.0..=1.0` scales how heavy the step feels.
@@ -928,15 +964,45 @@ mod tests {
     }
 
     #[test]
+    fn short_noise_bursts_hold_the_filtered_envelope_across_usb_blocks() {
+        let burst = noise_burst(synth::seeded_noise(NoiseColor::White, 42), 1200.0, 0.006);
+        let bt = render_offline(burst.clone(), 3000, 0.1);
+        let mut usb = burst;
+        let mut out = vec![[1.0; 2]; 16 * bt.len() + 1];
+        for chunk in out.chunks_mut(19) {
+            usb.render(chunk, &RenderContext::new(48000.0));
+        }
+        assert_eq!(out.pop(), Some([0.0; 2]));
+        for (frame, tick) in bt.iter().zip(out.chunks_exact(16)) {
+            assert!(tick.iter().all(|sample| sample == frame));
+        }
+    }
+
+    #[test]
     fn noise_effects_keep_their_actuator_band_energy_over_usb() {
         fn check(name: &str, make: impl Fn() -> Box<dyn Source>, seconds: f32, runs: usize) {
-            // Average short, random contacts. Measure energy after filtering to roughly
-            // 30-300 Hz so energy above the actuators' range cannot hide a weak texture.
+            // Subtract the same performance without white noise. This also cancels the
+            // brown wind bed and ice grains, which would otherwise mask missing texture.
             let energy = |rate| {
+                let mut seeds = Rng::new(0xC0FFEE);
                 (0..runs)
                     .map(|_| {
-                        let band = make().highpass(30.0).lowpass(300.0);
-                        let frames = render_offline(band, rate, seconds);
+                        let seed = seeds.next_u32();
+                        let render = |muted| {
+                            crate::haptics::NOISE_REFERENCE.set(Some((seed, muted)));
+                            let band = make().highpass(30.0).lowpass(300.0);
+                            let out = render_offline(band, rate, seconds);
+                            crate::haptics::NOISE_REFERENCE.set(None);
+                            out
+                        };
+                        let mut frames = render(false);
+                        let reference = render(true);
+                        assert_eq!(frames.len(), reference.len());
+                        for (sample, other) in
+                            frames.iter_mut().flatten().zip(reference.iter().flatten())
+                        {
+                            *sample -= other;
+                        }
                         let [l, r] = rms(&frames);
                         (l * l + r * r) * frames.len() as f32 / rate as f32
                     })

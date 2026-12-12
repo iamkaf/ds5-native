@@ -162,6 +162,11 @@ impl Noise {
 impl Source for Noise {
     fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
         if self.color == NoiseColor::White {
+            #[cfg(test)]
+            if matches!(super::NOISE_REFERENCE.get(), Some((_, true))) {
+                out.fill([0.0; 2]);
+                return Status::Playing;
+            }
             // Hold each draw for one 3 kHz tick (16 USB frames). Drawing at the
             // output rate instead spreads the same power over 16 times the bandwidth.
             let step = (3000.0 / ctx.rate).min(1.0);
