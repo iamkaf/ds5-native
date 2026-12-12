@@ -185,6 +185,7 @@ impl Haptics {
             voices: Vec::with_capacity(MAX_VOICES),
             incoming: Vec::with_capacity(16),
             releases: Vec::with_capacity(MAX_VOICES),
+            epoch: 0,
             scratch: vec![[0.0; 2]; BLOCK].into_boxed_slice(),
         };
         (Haptics { shared }, mixer)
@@ -384,6 +385,7 @@ pub struct Mixer {
     // Retiring a kick frees its voice slot immediately. Its release still participates
     // at the same priority until it reaches zero.
     releases: Vec<(i32, Reduction)>,
+    epoch: u64,
 }
 
 impl std::fmt::Debug for Mixer {
@@ -411,26 +413,26 @@ impl Mixer {
         !self.voices.is_empty() || self.shared.queued.load(Ordering::Acquire) > 0
     }
 
-    fn bury(&self, v: Active) {
-        v.state.finished.store(true, Ordering::Release);
+    fn bury(&self, state: &VoiceState, source: Box<dyn Source>) {
+        state.finished.store(true, Ordering::Release);
         // Sources are freed by the next `play` on a game thread, not here.
         match self.shared.graveyard.try_lock() {
-            Ok(mut g) if g.len() < g.capacity() => g.push(v.source),
-            _ => drop(v.source),
+            Ok(mut g) if g.len() < g.capacity() => g.push(source),
+            _ => drop(source),
         }
     }
 
     fn retire(&mut self, index: usize) {
         // Keeps `voices` in start order, so `admit` steals the oldest.
         let v = self.voices.remove(index);
-        if v.duck.level > 0.0 && v.duck.release_per_second.is_finite() {
+        if v.epoch == self.epoch && v.duck.level > 0.0 && v.duck.release_per_second.is_finite() {
             // Bound release storage just like voice storage, replacing the oldest first.
             if self.releases.len() == MAX_VOICES {
                 self.releases.remove(0);
             }
             self.releases.push((v.priority, v.duck));
         }
-        self.bury(v);
+        self.bury(&v.state, v.source);
     }
 
     fn admit(&mut self) {
@@ -440,9 +442,12 @@ impl Mixer {
         }
         let mut incoming = std::mem::take(&mut self.incoming);
         for p in incoming.drain(..) {
+            if p.state.stop.get() == 0.0 {
+                self.bury(&p.state, p.source);
+                continue;
+            }
             if self.voices.len() == MAX_VOICES {
-                let v = self.voices.remove(0);
-                self.bury(v);
+                self.retire(0);
             }
             let gain = p.state.gain.get();
             let pan = p.state.pan.get();
@@ -466,8 +471,17 @@ impl Mixer {
     /// Returns whether any voice is still playing afterwards.
     pub fn render(&mut self, out: &mut [Frame], rate: f32) -> bool {
         out.fill([0.0; 2]);
+        for i in (0..self.voices.len()).rev() {
+            if self.voices[i].state.stop.get() == 0.0 {
+                self.retire(i);
+            }
+        }
         self.admit();
         let epoch = self.shared.epoch.load(Ordering::Acquire);
+        if epoch != self.epoch {
+            self.releases.clear();
+            self.epoch = epoch;
+        }
         // Sort indices, not the voices: admission must still steal in start order.
         // The index breaks ties, preserving the original summation order by default.
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -478,12 +492,16 @@ impl Mixer {
         let mut order = [(Reverse(0), Track::Voice(0)); 2 * MAX_VOICES];
         let order = &mut order[..self.voices.len() + self.releases.len()];
         for (i, v) in self.voices.iter_mut().enumerate() {
+            let mut stop = v.state.stop.get();
             v.priority = v.state.priority.load(Ordering::Relaxed);
-            order[i] = (Reverse(v.priority), Track::Voice(i));
-            if v.epoch < epoch && v.state.stop.get().is_nan() {
-                v.state.stop.set(0.01);
+            if v.epoch != epoch {
+                // Let old voices fade, but below every priority they can no longer duck.
+                v.priority = i32::MIN;
+                if stop.is_nan() {
+                    stop = 0.01;
+                }
             }
-            let stop = v.state.stop.get();
+            order[i] = (Reverse(v.priority), Track::Voice(i));
             if !stop.is_nan() && v.fade.is_none() {
                 let frames = (stop * rate).max(1.0);
                 v.fade = Some((1.0, 1.0 / frames));
@@ -540,6 +558,38 @@ mod tests {
         let mut out = vec![[0.0; 2]; frames];
         m.render(&mut out, 3000.0);
         out
+    }
+
+    #[test]
+    fn immediate_stop_never_renders_or_ducks() {
+        let (h, mut m) = Haptics::new();
+        h.play(synth::constant(0.5).pan(-1.0));
+        let kick = h.play(synth::constant(0.25).pan(1.0));
+        kick.set_priority(1);
+        kick.set_ducking(1.0, 0.0, 0.15);
+        kick.stop_with_fade(0.0);
+        assert_eq!(render(&mut m, 2), [[0.5, 0.0]; 2]);
+        assert!(!kick.is_playing());
+    }
+
+    #[test]
+    fn stop_all_cancels_ducking_from_playing_and_retired_kicks() {
+        for retire in [false, true] {
+            let (h, mut m) = Haptics::new();
+            h.play(synth::constant(0.125).pan(1.0));
+            let kick = h.play(crate::haptics::from_fn(move |t, _| {
+                (!retire || t == 0.0).then_some([0.0, 0.25])
+            }));
+            kick.set_priority(1);
+            kick.set_ducking(1.0, 0.0, 0.15);
+            render(&mut m, 2);
+            assert_eq!(kick.is_playing(), !retire);
+            h.stop_all();
+            h.play(synth::constant(0.5).pan(-1.0));
+            for _ in 0..4 {
+                assert!(render(&mut m, 128).iter().all(|f| f[0] == 0.5));
+            }
+        }
     }
 
     #[test]
