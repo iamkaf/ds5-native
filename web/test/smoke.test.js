@@ -95,9 +95,10 @@ test("session builds Bluetooth reports", () => {
   x.ds5_dealloc(buf, 547);
 });
 
-test("a virtual controller renders haptics it can show", async () => {
+test("a virtual controller renders haptics it can show", async (t) => {
   const { VirtualDualSense } = await import("../src/index.js");
   const pad = new VirtualDualSense(engine);
+  t.after(() => pad.close());
   assert.deepEqual(pad.input.accel, [0, 1, 0]);
   assert.deepEqual(pad.input.accelRaw, [0, 8192, 0]);
   pad.haptics.tone({ freq: 60, attack: 0, hold: 0.2, decay: 0 });
@@ -111,7 +112,6 @@ test("a virtual controller renders haptics it can show", async () => {
   pad.setInput({ r2: 1 });
   assert.equal(pad.input.r2, 1);
   assert.equal(fired, 1);
-  await pad.close();
 });
 
 test("a WebHID controller sends every kind of output", async () => {
