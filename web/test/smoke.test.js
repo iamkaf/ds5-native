@@ -274,3 +274,23 @@ test("a redundant session can close without disconnecting the winner", async (t)
   assert.equal(extra.closed, true);
   assert.equal(first.closed, false);
 });
+
+test("a broken input listener cannot prevent session cleanup", async (t) => {
+  const device = hidDevice();
+  const e = Object.create(engine);
+  e.x = { ...engine.x };
+  const free = t.mock.method(e.x, "ds5_session_free");
+  const hapticsFree = t.mock.method(e.x, "ds5_haptics_free");
+  const dealloc = t.mock.method(e.x, "ds5_dealloc");
+  const pad = await DualSense.open(e, device);
+  device.removeEventListener = () => {
+    throw new Error("cannot remove listener");
+  };
+  await assert.rejects(pad.close(), /cannot remove listener/);
+  assert.equal(device.opened, false);
+  assert.equal(free.mock.callCount(), 1);
+  assert.equal(hapticsFree.mock.callCount(), 1);
+  assert.equal(dealloc.mock.callCount(), 4);
+  await pad.close();
+  assert.equal(free.mock.callCount(), 1);
+});

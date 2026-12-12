@@ -207,14 +207,25 @@ export interface Stats {
   errors: number;
 }
 
+type InputReportListener = (
+  event: Event & { readonly reportId: number; readonly data: DataView },
+) => void;
+
 /** The parts of WebHID's HIDDevice used here (compatible with @types/w3c-web-hid). */
 export interface HIDDeviceLike {
   readonly opened: boolean;
   readonly vendorId: number;
   readonly productId: number;
   readonly productName: string;
+  readonly collections: readonly {
+    readonly outputReports: readonly { readonly reportId: number }[];
+  }[];
   open(): Promise<void>;
   close(): Promise<void>;
+  receiveFeatureReport(reportId: number): Promise<DataView>;
+  sendReport(reportId: number, data: Uint8Array): Promise<void>;
+  addEventListener(type: "inputreport", listener: InputReportListener): void;
+  removeEventListener(type: "inputreport", listener: InputReportListener): void;
 }
 
 /** A DualSense over WebHID. Dispatches an "input" event for every input report. */

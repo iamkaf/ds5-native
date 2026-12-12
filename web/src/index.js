@@ -478,6 +478,7 @@ export class DualSense extends EventTarget {
   }
 
   #handleInput(event) {
+    if (this.closed) return;
     const data = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
     const m = this.e.memory;
     m[this.inBuf] = event.reportId;
@@ -599,18 +600,21 @@ export class DualSense extends EventTarget {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.timer);
-    this.device.removeEventListener("inputreport", this.onInput);
-    const x = this.e.x;
-    x.ds5_haptics_free(this.haptics.ptr);
-    x.ds5_session_free(this.session);
-    for (const [p, n] of [
-      [this.inBuf, 128],
-      [this.outBuf, MAX_REPORT],
-      [this.inputBuf, 72],
-      [this.trigBuf, 32],
-    ])
-      x.ds5_dealloc(p, n);
-    if (closeDevice && this.device.opened) await this.device.close();
+    try {
+      this.device.removeEventListener("inputreport", this.onInput);
+    } finally {
+      const x = this.e.x;
+      x.ds5_haptics_free(this.haptics.ptr);
+      x.ds5_session_free(this.session);
+      for (const [p, n] of [
+        [this.inBuf, 128],
+        [this.outBuf, MAX_REPORT],
+        [this.inputBuf, 72],
+        [this.trigBuf, 32],
+      ])
+        x.ds5_dealloc(p, n);
+      if (closeDevice && this.device.opened) await this.device.close();
+    }
   }
 }
 
