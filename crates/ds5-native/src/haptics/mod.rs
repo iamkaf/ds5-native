@@ -24,6 +24,8 @@
 //! # let _ = thump;
 //! ```
 
+#[cfg(test)]
+mod bench;
 mod clip;
 mod combinators;
 pub mod effects;
