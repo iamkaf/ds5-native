@@ -103,14 +103,18 @@ impl FirmwareInfo {
         if r.len() < 46 || r[0] != FIRMWARE_INFO {
             return None;
         }
-        let text = |b: &[u8]| {
-            b.iter()
+        fn text(bytes: &[u8]) -> impl Iterator<Item = char> + '_ {
+            bytes
+                .iter()
                 .take_while(|&&c| c != 0)
                 .map(|&c| if c.is_ascii_graphic() || c == b' ' { c as char } else { '?' })
-                .collect::<String>()
-        };
+        }
+        let mut build = String::with_capacity(20);
+        build.extend(text(&r[1..12]));
+        build.push(' ');
+        build.extend(text(&r[12..20]));
         Some(FirmwareInfo {
-            build: format!("{} {}", text(&r[1..12]), text(&r[12..20])),
+            build,
             hardware_version: u32::from_le_bytes([r[24], r[25], r[26], r[27]]),
             firmware_version: u32::from_le_bytes([r[28], r[29], r[30], r[31]]),
             update_version: u16::from_le_bytes([r[44], r[45]]),
@@ -214,6 +218,10 @@ mod tests {
         assert_eq!(fw.hardware_version, 0x617);
         assert_eq!(fw.version_string(), "06.30");
         assert!(fw.vibration_v2());
+
+        r[4] = 0;
+        r[12..15].copy_from_slice(&[b'9', 0xff, 0]);
+        assert_eq!(FirmwareInfo::parse(&r).unwrap().build, "Jul 9?");
     }
 
     #[test]
