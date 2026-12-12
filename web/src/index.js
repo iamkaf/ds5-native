@@ -367,14 +367,15 @@ function watchDisconnects() {
 }
 
 // Both controllers drive the same WASM session. Only WebHID needs a wakeup on changes.
-class ControllerSession extends EventTarget {
-  #changed;
+// A symbol, not a private field, so setters still work when called through a Proxy.
+const changed = Symbol("changed");
 
-  constructor(engine, transport, changed) {
+class ControllerSession extends EventTarget {
+  constructor(engine, transport, onChange) {
     super();
     this.e = engine;
     this.transport = transport;
-    this.#changed = changed;
+    this[changed] = onChange;
     this.session = engine.x.ds5_session_new(transport === "usb" ? 0 : 1);
     this.haptics = new Haptics(engine, engine.x.ds5_session_haptics(this.session));
     this.trigBuf = engine.x.ds5_alloc(32);
@@ -398,25 +399,25 @@ class ControllerSession extends EventTarget {
 
   setLightbar(r, g, b) {
     this.e.x.ds5_session_set_lightbar(this.session, r, g, b);
-    this.#changed?.();
+    this[changed]?.();
   }
 
   /** mask: bits 0..4, left to right. */
   setPlayerLeds(mask, instant = false) {
     this.e.x.ds5_session_set_player_leds(this.session, mask, instant ? 1 : 0);
-    this.#changed?.();
+    this[changed]?.();
   }
 
   /** "off" | "on" | "pulse" */
   setMuteLed(mode) {
     this.e.x.ds5_session_set_mute_led(this.session, { off: 0, on: 1, pulse: 2 }[mode] ?? 0);
-    this.#changed?.();
+    this[changed]?.();
   }
 
   /** Classic rumble, 0..255 each. While non-zero, HD haptics are muted by the controller. */
   setRumble(low, high) {
     this.e.x.ds5_session_set_rumble(this.session, low, high);
-    this.#changed?.();
+    this[changed]?.();
   }
 
   /**
@@ -430,7 +431,7 @@ class ControllerSession extends EventTarget {
       this.e.x.ds5_session_set_trigger(this.session, which === "left" ? 0 : 1, this.trigBuf),
       "set trigger",
     );
-    this.#changed?.();
+    this[changed]?.();
   }
 }
 

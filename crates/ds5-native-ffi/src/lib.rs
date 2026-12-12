@@ -228,7 +228,7 @@ fn checked_effect(effect: *const ds5_trigger_effect) -> Result<TriggerEffect, ds
     Ok(effect)
 }
 
-#[cfg_attr(not(target_family = "wasm"), unsafe(no_mangle))]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ds5_trigger_encode(
     effect: *const ds5_trigger_effect,
     out: *mut u8,
@@ -286,7 +286,7 @@ fn to_audio(a: &ds5_audio_config) -> AudioConfig {
     }
 }
 
-#[cfg_attr(not(target_family = "wasm"), unsafe(no_mangle))]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ds5_audio_config_default(out: *mut ds5_audio_config) {
     // SAFETY: valid out pointer or null.
     if let Some(out) = unsafe { out.as_mut() } {
@@ -912,7 +912,7 @@ pub unsafe extern "C" fn ds5_session_set_trigger(
     })
 }
 
-#[cfg_attr(not(target_family = "wasm"), unsafe(no_mangle))]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ds5_session_set_audio(
     s: *mut ds5_session,
     audio: *const ds5_audio_config,

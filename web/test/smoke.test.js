@@ -22,6 +22,15 @@ test("the packaged module preserves the source exports", async () => {
   }
 });
 
+test("keeps the C header's documented WebAssembly exports", () => {
+  // ds5_native.h promises the session and protocol functions on WebAssembly, and the C++
+  // wrapper calls these three. The JS driver does not, so only this test notices if they go.
+  const names = WebAssembly.Module.exports(new WebAssembly.Module(wasm)).map((e) => e.name);
+  for (const name of ["ds5_audio_config_default", "ds5_session_set_audio", "ds5_trigger_encode"]) {
+    assert.ok(names.includes(name), `${name} is exported`);
+  }
+});
+
 test("reports its version", () => {
   assert.match(engine.version(), /^\d+\.\d+\.\d+$/);
 });
@@ -170,6 +179,18 @@ test("a virtual controller renders haptics it can show", async (t) => {
   pad.setInput({ r2: 1 });
   assert.equal(pad.input.r2, 1);
   assert.equal(fired, 1);
+});
+
+test("virtual controller setters work when called through a Proxy", async (t) => {
+  const { VirtualDualSense } = await import("ds5-native");
+  const pad = new VirtualDualSense(engine);
+  t.after(() => pad.close());
+  const wrapped = new Proxy(pad, {});
+  wrapped.setLightbar(1, 2, 3);
+  wrapped.setPlayerLeds(0b00100);
+  wrapped.setMuteLed("on");
+  wrapped.setRumble(100, 63);
+  wrapped.setTrigger("left", { mode: "off" });
 });
 
 test("a WebHID controller sends every kind of output", async () => {

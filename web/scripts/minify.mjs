@@ -1,4 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { minifySync } from "oxc-minify";
 
 export async function minify(src, dst) {
@@ -10,7 +11,8 @@ export async function minify(src, dst) {
   await writeFile(dst, code);
 }
 
-if (import.meta.main) {
+// import.meta.main only exists from Node 24.2; compare paths so earlier versions run too.
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const src = new URL("../src/index.js", import.meta.url);
   await minify(src, new URL("index.min.js", src));
 }
