@@ -17,6 +17,17 @@ pub(crate) fn frames_for(seconds: f32, rate: f32) -> u64 {
     }
 }
 
+// Most samples stay in the current cycle. Avoid a native truncf call
+// on those frames. WASM already has a single instruction for truncation.
+#[inline]
+pub(super) fn wrap_phase(phase: f32) -> f32 {
+    if cfg!(not(target_family = "wasm")) && phase > 0.0 && phase < 1.0 {
+        phase
+    } else {
+        phase.fract()
+    }
+}
+
 /// Oscillator wave shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wave {
@@ -70,7 +81,7 @@ impl Source for Oscillator {
         for f in out.iter_mut() {
             let v = Self::shape(self.wave, self.phase) * self.amp;
             *f = [v, v];
-            self.phase = (self.phase + inc).fract();
+            self.phase = wrap_phase(self.phase + inc);
         }
         Status::Playing
     }
@@ -241,7 +252,7 @@ impl Source for Sweep {
             let freq = self.from * ratio.powf(t / self.seconds);
             let v = (self.phase * TAU).sin();
             *f = [v, v];
-            self.phase = (self.phase + freq * dt).fract();
+            self.phase = wrap_phase(self.phase + freq * dt);
             self.n += 1;
         }
         Status::Playing
@@ -280,7 +291,7 @@ impl Source for Ping {
             let v = (self.phase * TAU).sin() * level;
             *f = [v, v];
             level *= step;
-            self.phase = (self.phase + self.freq * dt).fract();
+            self.phase = wrap_phase(self.phase + self.freq * dt);
             self.n += 1;
         }
         Status::Playing
@@ -291,6 +302,13 @@ impl Source for Ping {
 mod tests {
     use super::*;
     use crate::haptics::{SourceExt, render_offline, rms};
+
+    #[test]
+    fn phase_wrap_matches_fract() {
+        for phase in [-2.5, -1.0, -0.75, -0.0, 0.0, f32::MIN_POSITIVE, 0.99, 1.0, 1.5, 3.75] {
+            assert_eq!(wrap_phase(phase).to_bits(), phase.fract().to_bits());
+        }
+    }
 
     #[test]
     fn sine_frequency_and_level() {

@@ -358,7 +358,7 @@ impl<S: Source> Source for Tremolo<S> {
             let g = 1.0 - self.depth * 0.5 * (1.0 - (self.phase * TAU).cos());
             f[0] *= g;
             f[1] *= g;
-            self.phase = (self.phase + inc).fract();
+            self.phase = super::synth::wrap_phase(self.phase + inc);
         }
         s
     }

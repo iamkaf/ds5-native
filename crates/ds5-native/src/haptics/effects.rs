@@ -329,7 +329,7 @@ impl Source for Grains {
                     let v = (g.phase * std::f32::consts::TAU).sin() * (-g.k * g.t).exp();
                     acc[0] += v * g.amp[0];
                     acc[1] += v * g.amp[1];
-                    g.phase = (g.phase + g.freq * dt).fract();
+                    g.phase = synth::wrap_phase(g.phase + g.freq * dt);
                     g.t += dt;
                     if g.t >= g.end {
                         *slot = None;
@@ -825,7 +825,7 @@ impl Source for LiveOscillator {
             }
             let v = synth::Oscillator::shape(self.wave, self.phase) * self.level;
             *f = [v, v];
-            self.phase = (self.phase + self.freq * ctx.dt()).fract();
+            self.phase = synth::wrap_phase(self.phase + self.freq * ctx.dt());
         }
         Status::Playing
     }
