@@ -337,7 +337,7 @@ impl Active {
                 let sum = o[channel] + sample;
                 if sum.is_finite() {
                     o[channel] = sum;
-                    if amount > next[j].amount && sample != 0.0 {
+                    if amount > next[j].amount && sample.abs() > super::SILENCE {
                         next[j] = duck;
                     }
                 }
@@ -485,6 +485,29 @@ mod tests {
         let mut out = vec![[0.0; 2]; frames];
         m.render(&mut out, 3000.0);
         out
+    }
+
+    #[test]
+    fn silent_oscillators_and_roundoff_do_not_duck() {
+        for rate in [3000, 48000] {
+            let (h, mut m) = Haptics::new();
+            h.play(synth::constant(0.5).pan(-1.0));
+            let osc = h.play(crate::haptics::effects::oscillator(synth::Wave::Square, 100.0));
+            osc.set_pan(1.0);
+            osc.set_priority(1);
+            osc.set_ducking(1.0, 0.0, 0.01);
+            let mut out = vec![[0.0; 2]; rate];
+            m.render(&mut out, rate as f32);
+            assert_eq!(out[rate - 1][0], 0.0);
+            osc.set_param(1, 0.0);
+            m.render(&mut out, rate as f32);
+            assert_eq!(out[rate - 1], [0.5, 0.0]);
+            let quiet = h.play(synth::constant(1e-12).pan(1.0));
+            quiet.set_priority(1);
+            quiet.set_ducking(1.0, 0.0, 0.0);
+            m.render(&mut out, rate as f32);
+            assert_eq!(out[rate - 1][0], 0.5);
+        }
     }
 
     #[test]

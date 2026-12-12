@@ -780,6 +780,9 @@ impl Source for LiveOscillator {
         for f in out.iter_mut() {
             self.freq += (target_f - self.freq) * k;
             self.level += (target_l - self.level) * k;
+            if target_l == 0.0 && self.level < super::SILENCE {
+                self.level = 0.0;
+            }
             let v = synth::Oscillator::shape(self.wave, self.phase) * self.level;
             *f = [v, v];
             self.phase = (self.phase + self.freq * ctx.dt()).fract();

@@ -40,6 +40,9 @@ pub use mixer::{Haptics, Mixer, Voice};
 /// One stereo frame: `[left, right]`, nominally `-1.0..=1.0`.
 pub type Frame = [f32; 2];
 
+// Below -100 dBFS, treat residual smoothing and rounding noise as silence.
+const SILENCE: f32 = 1e-5;
+
 /// Per-block information a source renders with.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderContext {
