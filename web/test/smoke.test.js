@@ -129,3 +129,45 @@ test("a WebHID controller sends every kind of output", async () => {
     await pad.close();
   }
 });
+
+test("known keeps working controllers when another one can't open", async (t) => {
+  const { DualSense } = await import("../src/index.js");
+  const device = () =>
+    Object.assign(new EventTarget(), {
+      ...DualSense.filters[0],
+      opened: false,
+      collections: [],
+      async open() {
+        this.opened = true;
+      },
+      async close() {
+        this.opened = false;
+      },
+      async sendReport() {},
+    });
+  const first = device();
+  const blocked = device();
+  blocked.open = async () => {
+    throw new Error("access denied");
+  };
+  const invalid = device();
+  invalid.collections = null;
+  const last = device();
+  const unrelated = { ...device(), vendorId: 0 };
+  const hid = { getDevices: async () => [first, blocked, invalid, unrelated, last] };
+  Object.defineProperty(navigator, "hid", { configurable: true, value: hid });
+  t.after(() => delete navigator.hid);
+
+  const pads = await DualSense.known(engine);
+  try {
+    assert.equal(pads.length, 2);
+    assert.equal(pads[0].device, first);
+    assert.equal(pads[1].device, last);
+    assert.equal(invalid.opened, false);
+    assert.equal(unrelated.opened, false);
+  } finally {
+    for (const pad of pads) await pad.close();
+  }
+  assert.equal(first.opened, false);
+  assert.equal(last.opened, false);
+});

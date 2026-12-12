@@ -349,21 +349,30 @@ export class DualSense extends EventTarget {
     return devices.length ? DualSense.open(engine, devices[0]) : null;
   }
 
-  /** Controllers this site was already given access to. */
+  /** Previously authorized controllers that opened successfully. */
   static async known(engine) {
     if (!("hid" in navigator)) return [];
     const devices = (await navigator.hid.getDevices()).filter(
       (d) => d.vendorId === VENDOR_SONY && PRODUCTS.includes(d.productId),
     );
-    return Promise.all(devices.map((d) => DualSense.open(engine, d)));
+    const results = await Promise.allSettled(devices.map((d) => DualSense.open(engine, d)));
+    return results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
   }
 
   /** @param {Engine} engine @param {HIDDevice} device */
   static async open(engine, device) {
-    if (!device.opened) await device.open();
-    const pad = new DualSense(engine, device);
-    await pad.#init();
-    return pad;
+    const alreadyOpen = device.opened;
+    if (!alreadyOpen) await device.open();
+    let pad;
+    try {
+      pad = new DualSense(engine, device);
+      await pad.#init();
+      return pad;
+    } catch (error) {
+      if (pad) await pad.close().catch(() => {});
+      else if (!alreadyOpen && device.opened) await device.close().catch(() => {});
+      throw error;
+    }
   }
 
   constructor(engine, device) {

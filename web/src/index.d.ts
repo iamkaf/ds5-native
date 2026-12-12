@@ -216,7 +216,7 @@ export declare class DualSense extends EventTarget {
   static readonly filters: { vendorId: number; productId: number }[];
   /** Shows the device picker; call from a user gesture. Resolves to null if cancelled. */
   static request(engine: Engine): Promise<DualSense | null>;
-  /** Controllers this site may already access. */
+  /** Previously authorized controllers that opened successfully. */
   static known(engine: Engine): Promise<DualSense[]>;
   static open(engine: Engine, device: HIDDeviceLike): Promise<DualSense>;
   readonly device: HIDDeviceLike;
