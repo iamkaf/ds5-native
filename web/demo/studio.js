@@ -667,7 +667,7 @@ async function main() {
         stage.setLightbar(out.lightbar);
         if (pad) setFocus(focus, false);
         stage
-          .load(new URL("./assets/dualsense.glb?v=2", import.meta.url).href)
+          .load(new URL("./assets/dualsense.glb?v=3", import.meta.url).href)
           .then(() => renderLegend())
           .catch((e) => console.warn(e));
       } catch (e) {

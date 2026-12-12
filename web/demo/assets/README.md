@@ -6,5 +6,5 @@
 It has no third-party model licence.
 
 Run [optimize-model.py](../../scripts/optimize-model.py) in Blender with the portable
-`DualSense-v2.glb` as input to rebuild the demo asset with Draco geometry and WebP textures.
+`DualSense-v3.glb` as input to rebuild the demo asset with Draco geometry and WebP textures.
 Keep the named controls and their pivots intact. [Twin](../twin.js) animates them in metres.
