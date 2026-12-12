@@ -346,6 +346,18 @@ function withTimeout(promise, ms) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+// WebHID can report a disconnect before HIDDevice.opened changes.
+function watchDisconnects() {
+  const hid = globalThis.navigator?.hid;
+  const lost = new Set();
+  const onDisconnect = (event) => lost.add(event.device);
+  hid?.addEventListener?.("disconnect", onDisconnect);
+  return {
+    lost,
+    stop: () => hid?.removeEventListener?.("disconnect", onDisconnect),
+  };
+}
+
 /** A DualSense connected over WebHID. */
 export class DualSense extends EventTarget {
   /** WebHID filters matching every supported controller, for `navigator.hid.requestDevice`. */
@@ -366,21 +378,50 @@ export class DualSense extends EventTarget {
   /** Previously authorized controllers that opened successfully. */
   static async known(engine) {
     if (!("hid" in navigator)) return [];
-    const devices = (await navigator.hid.getDevices()).filter(
-      (d) => d.vendorId === VENDOR_SONY && PRODUCTS.includes(d.productId),
-    );
-    const results = await Promise.allSettled(devices.map((d) => DualSense.open(engine, d)));
-    return results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+    const watch = watchDisconnects();
+    try {
+      const devices = (await navigator.hid.getDevices()).filter(
+        (d) => d.vendorId === VENDOR_SONY && PRODUCTS.includes(d.productId) && !watch.lost.has(d),
+      );
+      const results = await Promise.allSettled(
+        devices.map((d) => DualSense.#open(engine, d, watch.lost)),
+      );
+      const pads = [];
+      for (const result of results) {
+        if (result.status !== "fulfilled") continue;
+        const pad = result.value;
+        // A fast device can disappear while a slower one is still opening.
+        if (watch.lost.has(pad.device) || !pad.device.opened) pad.close().catch(() => {});
+        else {
+          pad.#schedule(0);
+          pads.push(pad);
+        }
+      }
+      return pads;
+    } finally {
+      watch.stop();
+    }
   }
 
   /** @param {Engine} engine @param {HIDDevice} device */
   static async open(engine, device) {
+    const watch = watchDisconnects();
+    try {
+      const pad = await DualSense.#open(engine, device, watch.lost);
+      pad.#schedule(0);
+      return pad;
+    } finally {
+      watch.stop();
+    }
+  }
+
+  static async #open(engine, device, lost) {
     const alreadyOpen = device.opened;
     if (!alreadyOpen) await device.open();
     let pad;
     try {
       pad = new DualSense(engine, device);
-      await pad.#init();
+      await pad.#init(lost);
       return pad;
     } catch (error) {
       if (pad) await pad.close().catch(() => {});
@@ -408,7 +449,7 @@ export class DualSense extends EventTarget {
     this.onInput = (event) => this.#handleInput(event);
   }
 
-  async #init() {
+  async #init(lost) {
     const x = this.e.x;
     for (const [id, size] of [
       [0x05, 41],
@@ -428,9 +469,9 @@ export class DualSense extends EventTarget {
       } catch {
         // Feature reads are best effort; input still works without them.
       }
+      if (lost.has(this.device) || !this.device.opened) throw new Error("controller disconnected");
     }
     this.device.addEventListener("inputreport", this.onInput);
-    this.#schedule(0);
   }
 
   #handleInput(event) {

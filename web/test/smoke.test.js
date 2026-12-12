@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { load, OfflineEngine, Effect, Surface } from "../src/index.js";
+import { load, OfflineEngine, Effect, Surface, DualSense } from "../src/index.js";
 
 const wasm = await readFile(new URL("../src/ds5native.wasm", import.meta.url));
 const engine = await load(wasm);
@@ -115,7 +115,6 @@ test("a virtual controller renders haptics it can show", async () => {
 });
 
 test("a WebHID controller sends every kind of output", async () => {
-  const { DualSense } = await import("../src/index.js");
   const sent = [];
   const device = {
     opened: false,
@@ -158,33 +157,42 @@ test("a WebHID controller sends every kind of output", async () => {
   }
 });
 
+function hidDevice() {
+  return Object.assign(new EventTarget(), {
+    ...DualSense.filters[0],
+    opened: false,
+    collections: [],
+    async open() {
+      this.opened = true;
+    },
+    async close() {
+      this.opened = false;
+    },
+    async receiveFeatureReport() {
+      throw new Error("not supported");
+    },
+    async sendReport() {},
+  });
+}
+
+function mockHid(t, devices) {
+  const hid = Object.assign(new EventTarget(), { getDevices: async () => devices });
+  Object.defineProperty(navigator, "hid", { configurable: true, value: hid });
+  t.after(() => delete navigator.hid);
+  return (device) => hid.dispatchEvent(Object.assign(new Event("disconnect"), { device }));
+}
+
 test("known keeps working controllers when another one can't open", async (t) => {
-  const { DualSense } = await import("../src/index.js");
-  const device = () =>
-    Object.assign(new EventTarget(), {
-      ...DualSense.filters[0],
-      opened: false,
-      collections: [],
-      async open() {
-        this.opened = true;
-      },
-      async close() {
-        this.opened = false;
-      },
-      async sendReport() {},
-    });
-  const first = device();
-  const blocked = device();
+  const first = hidDevice();
+  const blocked = hidDevice();
   blocked.open = async () => {
     throw new Error("access denied");
   };
-  const invalid = device();
+  const invalid = hidDevice();
   invalid.collections = null;
-  const last = device();
-  const unrelated = { ...device(), vendorId: 0 };
-  const hid = { getDevices: async () => [first, blocked, invalid, unrelated, last] };
-  Object.defineProperty(navigator, "hid", { configurable: true, value: hid });
-  t.after(() => delete navigator.hid);
+  const last = hidDevice();
+  const unrelated = { ...hidDevice(), vendorId: 0 };
+  mockHid(t, [first, blocked, invalid, unrelated, last]);
 
   const pads = await DualSense.known(engine);
   try {
@@ -198,4 +206,48 @@ test("known keeps working controllers when another one can't open", async (t) =>
   }
   assert.equal(first.opened, false);
   assert.equal(last.opened, false);
+});
+
+test("known drops disconnects during a read and while waiting for another device", async (t) => {
+  const during = hidDevice();
+  const early = hidDevice();
+  const slow = hidDevice();
+  const disconnect = mockHid(t, [during, early, slow]);
+  during.receiveFeatureReport = async () => {
+    disconnect(during);
+    throw new Error("unplugged");
+  };
+  const ready = Promise.withResolvers();
+  const listen = early.addEventListener.bind(early);
+  early.addEventListener = (...args) => {
+    listen(...args);
+    ready.resolve();
+  };
+  slow.receiveFeatureReport = async () => {
+    await ready.promise;
+    disconnect(early);
+    throw new Error("not supported");
+  };
+  const pads = await DualSense.known(engine);
+  t.after(() => Promise.all(pads.map((p) => p.close())));
+  assert.equal(pads.length, 1);
+  assert.equal(pads[0].device, slow);
+  assert.equal(during.opened, false);
+  assert.equal(early.opened, false);
+});
+
+test("open rejects a device that closes during feature reads", async (t) => {
+  const device = hidDevice();
+  device.receiveFeatureReport = async () => {
+    device.opened = false;
+    throw new Error("gone");
+  };
+  const opening = DualSense.open(engine, device);
+  t.after(() =>
+    opening.then(
+      (pad) => pad.close(),
+      () => {},
+    ),
+  );
+  await assert.rejects(opening, /disconnected/);
 });
