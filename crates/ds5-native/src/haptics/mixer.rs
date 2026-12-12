@@ -271,6 +271,8 @@ struct Active {
     pan: f32,
     /// Remaining fade gain and its per-frame step once stopping.
     fade: Option<(f32, f32)>,
+    // Seconds of activity left across brief gaps in the waveform.
+    hold: f32,
     // Keep the envelope on the bed so release continues after the kick retires.
     reduction: f32,
     release_step: f32,
@@ -318,6 +320,10 @@ impl Active {
             release_step: amount / (self.state.duck_release.get() * rate).max(1.0),
         };
         let status = self.source.render(buf, &ctx);
+        let end = match status {
+            Status::Playing => buf.len(),
+            Status::Finished(n) => n,
+        };
         // Ramp gain and pan linearly across the chunk to avoid zipper noise.
         let step = 1.0 / out.len() as f32;
         for (j, (o, s)) in out.iter_mut().zip(buf.iter()).enumerate() {
@@ -331,16 +337,25 @@ impl Active {
             if higher[j].amount > 0.0 || self.reduction > 0.0 {
                 gain *= self.duck_gain(higher[j]);
             }
-            // Only audible samples key the side chain, excluding delays and muted voices.
+            let mut audible = false;
             for (channel, pan) in [pl, pr].into_iter().enumerate() {
                 let sample = s[channel] * gain * pan;
                 let sum = o[channel] + sample;
                 if sum.is_finite() {
                     o[channel] = sum;
-                    if amount > next[j].amount && sample.abs() > super::SILENCE {
-                        next[j] = duck;
-                    }
+                    audible |= sample.abs() > super::SILENCE;
                 }
+            }
+            // Bridge zero crossings for 1 ms, but never extend a source or a mute.
+            if j >= end || gain <= 0.0 || amount == 0.0 {
+                self.hold = 0.0;
+            } else if audible {
+                self.hold = 0.001;
+            } else {
+                self.hold = (self.hold - ctx.dt()).max(0.0);
+            }
+            if self.hold > 0.0 && amount > next[j].amount {
+                next[j] = duck;
             }
         }
         self.gain = target_gain;
@@ -417,6 +432,7 @@ impl Mixer {
                 gain,
                 pan,
                 fade: None,
+                hold: 0.0,
                 reduction: 0.0,
                 release_step: 0.0,
             });
@@ -485,6 +501,24 @@ mod tests {
         let mut out = vec![[0.0; 2]; frames];
         m.render(&mut out, 3000.0);
         out
+    }
+
+    #[test]
+    fn ducking_bridges_zero_crossings_but_stops_at_the_source_end() {
+        for rate in [3000, 48000] {
+            let (h, mut m) = Haptics::new();
+            h.play(synth::constant(0.5).pan(-1.0));
+            let kick = h.play(synth::sine(187.5).pan(1.0).duration(0.04));
+            kick.set_priority(1);
+            kick.set_ducking(1.0, 0.01, 0.0);
+            let mut out = vec![[0.0; 2]; rate / 20];
+            for block in out.chunks_mut(8) {
+                m.render(block, rate as f32);
+            }
+            let end = rate / 25;
+            assert!(out[rate / 50..end].iter().all(|f| f[0] < 1e-5));
+            assert_eq!(out[end][0], 0.5);
+        }
     }
 
     #[test]
