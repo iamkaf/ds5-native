@@ -70,6 +70,8 @@ test("session builds Bluetooth reports", () => {
 test("a virtual controller renders haptics it can show", async () => {
   const { VirtualDualSense } = await import("../src/index.js");
   const pad = new VirtualDualSense(engine);
+  assert.deepEqual(pad.input.accel, [0, 1, 0]);
+  assert.deepEqual(pad.input.accelRaw, [0, 8192, 0]);
   pad.haptics.tone({ freq: 60, attack: 0, hold: 0.2, decay: 0 });
   await new Promise((r) => setTimeout(r, 60));
   const block = pad.lastBlock();

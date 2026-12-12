@@ -570,8 +570,8 @@ const NEUTRAL_INPUT = Object.freeze({
   full: true,
   buttons: 0,
   gyro: [0, 0, 0],
-  accel: [0, -1, 0],
-  accelRaw: [0, -8192, 0],
+  accel: [0, 1, 0],
+  accelRaw: [0, 8192, 0],
   sensorTimestamp: 0,
   touches: [
     { active: false, id: 0, x: 0, y: 0 },
