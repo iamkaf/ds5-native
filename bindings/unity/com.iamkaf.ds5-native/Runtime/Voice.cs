@@ -22,6 +22,13 @@ namespace Ds5Native
         /// <summary>Sets the pan, -1 (left) to 1 (right).</summary>
         public void SetPan(float pan) => Native.ds5_voice_set_pan(_handle, pan);
 
+        /// <summary>Higher priorities can duck lower ones. Defaults to 0.</summary>
+        public void SetPriority(int priority) => Native.ds5_voice_set_priority(_handle, priority);
+
+        /// <summary>Reduce lower-priority voices by amount (0 off, 1 mute). Ramp times in seconds.</summary>
+        public void SetDucking(float amount, float attack, float release)
+            => Native.ds5_voice_set_ducking(_handle, amount, attack, release);
+
         /// <summary>Sets a live parameter, index 0..3. What each index means is listed per effect in the haptics docs.</summary>
         public void SetParam(int index, float value)
         {

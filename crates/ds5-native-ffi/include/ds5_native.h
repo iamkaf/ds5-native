@@ -224,6 +224,10 @@ void ds5_haptics_free(ds5_haptics *h);
 /* `voice` may be NULL in the play functions when no handle is needed. */
 void ds5_voice_set_gain(ds5_voice *v, float gain);
 void ds5_voice_set_pan(ds5_voice *v, float pan);
+/* Higher priorities can duck lower ones. Defaults to 0. */
+void ds5_voice_set_priority(ds5_voice *v, int32_t priority);
+/* Reduce lower-priority voices by amount (0 off, 1 mute). Ramp times in seconds. */
+void ds5_voice_set_ducking(ds5_voice *v, float amount, float attack, float release);
 /* index 0..3. Until a parameter is first set the effect plays as created (rates and speeds
  * from its arguments, scales and levels at 1); after that the value means what it says, 0
  * included. Non-finite values are ignored. */

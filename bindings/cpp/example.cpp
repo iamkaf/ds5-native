@@ -104,6 +104,18 @@ std::vector<std::uint8_t> make_wav(std::uint32_t rate, const std::vector<std::in
     return w;
 }
 
+void ducking() {
+    ds5::Engine engine;
+    auto h = engine.haptics();
+    h.pcm({0.5f, 0.0f}, 3000, true);
+    auto kick = h.pcm({0.0f, 0.25f}, 3000);
+    kick.set_priority(1);
+    kick.set_ducking(0.5f, 0.0f, 0.0f);
+    std::vector<float> block(4);
+    engine.render(block, 3000.0f);
+    check(block[0] == 0.25f && block[1] == 0.25f && block[2] == 0.5f, "kick ducks the bed and releases it");
+}
+
 void tone_pcm_wav() {
     const float rate = 3000.0f;
     ds5::Engine engine;
@@ -231,6 +243,7 @@ int offline() {
 
     effects();
     footsteps();
+    ducking();
     tone_pcm_wav();
     session();
     invalid_arguments();

@@ -125,6 +125,8 @@ internal static unsafe partial class Native
 
     [LibraryImport(Lib)] internal static partial void ds5_voice_set_gain(VoiceHandle v, float gain);
     [LibraryImport(Lib)] internal static partial void ds5_voice_set_pan(VoiceHandle v, float pan);
+    [LibraryImport(Lib)] internal static partial void ds5_voice_set_priority(VoiceHandle v, int priority);
+    [LibraryImport(Lib)] internal static partial void ds5_voice_set_ducking(VoiceHandle v, float amount, float attack, float release);
     [LibraryImport(Lib)] internal static partial void ds5_voice_set_param(VoiceHandle v, uint index, float value);
     [LibraryImport(Lib)] internal static partial void ds5_voice_stop(VoiceHandle v, float fadeSeconds);
     [LibraryImport(Lib)] internal static partial int ds5_voice_is_playing(VoiceHandle v);

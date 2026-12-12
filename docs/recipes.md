@@ -46,6 +46,24 @@ For brittle ground, `Surface::Ice` gives a hard click and a hairline crackle, wh
 Landing from a jump is an impact scaled by fall speed:
 `pad.haptics().play(effects::impact((fall_speed / 15.0).min(1.0)))`.
 
+## Duck a bed under impacts
+
+Start the road once. On each landing, give the impact a higher priority and let it
+turn the road down by 60% over 5 ms. The road returns to its current gain over 150 ms.
+
+```rust,ignore
+let h = pad.haptics();
+let road = h.play(effects::road(20.0, 3.5).gain(0.3)); // default priority 0
+
+// On landing:
+let kick = h.play(effects::impact(1.0));
+kick.set_priority(1);
+kick.set_ducking(0.6, 0.005, 0.15);
+```
+
+Other voices at priority 1 or higher keep their level. For a mix where only the road
+should give way, set `road.set_priority(-1)` and leave the impact at priority 0.
+
 ## A semi-automatic weapon
 
 The trigger offers resistance that breaks with a click. Fire on the frame the trigger crosses

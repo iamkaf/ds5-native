@@ -414,6 +414,12 @@ public:
     void set_gain(float gain) noexcept { ds5_voice_set_gain(h_.get(), gain); }
     /// -1 left .. 1 right.
     void set_pan(float pan) noexcept { ds5_voice_set_pan(h_.get(), pan); }
+    /// Higher priorities can duck lower ones. Defaults to 0.
+    void set_priority(std::int32_t priority) noexcept { ds5_voice_set_priority(h_.get(), priority); }
+    /// Reduce lower-priority voices by amount (0 off, 1 mute). Ramp times in seconds.
+    void set_ducking(float amount, float attack, float release) noexcept {
+        ds5_voice_set_ducking(h_.get(), amount, attack, release);
+    }
     /// Effect parameter `index` (0..3); see ds5_effect for what each effect uses.
     void set_param(std::uint32_t index, float value) noexcept { ds5_voice_set_param(h_.get(), index, value); }
     /// Fades out over `fade_seconds` (0 stops at once).

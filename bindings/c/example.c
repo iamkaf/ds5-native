@@ -55,6 +55,16 @@ static int offline(void) {
     CHECK(!ds5_voice_is_playing(voice), "footstep did not finish");
     ds5_voice_free(voice);
 
+    /* A right-side kick halves a left-side bed for one frame. */
+    const float bed[] = {0.5f, 0.0f}, kick[] = {0.0f, 0.25f};
+    CHECK(ds5_haptics_play_pcm(h, bed, 1, 3000, 1, NULL) == DS5_OK, "bed");
+    CHECK(ds5_haptics_play_pcm(h, kick, 1, 3000, 0, &voice) == DS5_OK, "kick");
+    ds5_voice_set_priority(voice, 1);
+    ds5_voice_set_ducking(voice, 0.5f, 0.0f, 0.0f);
+    ds5_engine_render(engine, frames, 2, 3000.0f);
+    CHECK(frames[0] == 0.25f && frames[1] == 0.25f && frames[2] == 0.5f, "duck and release");
+    ds5_voice_free(voice);
+
     /* Errors carry a message. */
     CHECK(ds5_haptics_play_effect(h, (ds5_effect)999, NULL, 0, NULL) == DS5_ERR_INVALID_ARGUMENT,
           "bad effect accepted");

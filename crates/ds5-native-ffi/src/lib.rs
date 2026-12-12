@@ -590,6 +590,27 @@ pub unsafe extern "C" fn ds5_voice_set_pan(v: *mut ds5_voice, pan: f32) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn ds5_voice_set_priority(v: *mut ds5_voice, priority: i32) {
+    // SAFETY: valid handle or null.
+    if let Some(v) = unsafe { v.as_ref() } {
+        v.0.set_priority(priority);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ds5_voice_set_ducking(
+    v: *mut ds5_voice,
+    amount: f32,
+    attack: f32,
+    release: f32,
+) {
+    // SAFETY: valid handle or null.
+    if let Some(v) = unsafe { v.as_ref() } {
+        v.0.set_ducking(amount, attack, release);
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ds5_voice_set_param(v: *mut ds5_voice, index: u32, value: f32) {
     // SAFETY: valid handle or null.
     if let Some(v) = unsafe { v.as_ref() } {

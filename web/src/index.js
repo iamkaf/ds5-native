@@ -160,6 +160,16 @@ export class Voice {
     this.e.x.ds5_voice_set_pan(this.ptr, pan);
     return this;
   }
+  /** Higher priorities can duck lower ones. Defaults to 0. */
+  setPriority(priority) {
+    this.e.x.ds5_voice_set_priority(this.ptr, priority);
+    return this;
+  }
+  /** Reduce lower-priority voices by amount (0 off, 1 mute). Ramp times in seconds. */
+  setDucking(amount, attack, release) {
+    this.e.x.ds5_voice_set_ducking(this.ptr, amount, attack, release);
+    return this;
+  }
   /** Live parameter 0..3 read by continuous effects (rain intensity, engine rpm...). */
   setParam(index, value) {
     this.e.x.ds5_voice_set_param(this.ptr, index, value);

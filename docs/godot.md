@@ -203,7 +203,8 @@ Other sources:
 - `stop_all_haptics()` and `set_haptics_gain(gain)` (a player-facing intensity setting; 1 is full).
 
 `DualSenseVoice` has `set_gain(g)`, `set_pan(p)` (-1 left grip only, 1 right grip only),
-`set_param(index, value)` (index 0 to 3), `stop(fade = 0.01)` and `is_playing()`. Dropping the
+`set_priority(priority)`, `set_ducking(amount, attack, release)`, `set_param(index, value)`
+(index 0 to 3), `stop(fade = 0.01)` and `is_playing()`. Dropping the
 object does not stop the sound. Up to 64 voices play at once; starting another stops the oldest.
 
 Start the voice in the same frame as the event it belongs to. Onset latency is about 30 ms over

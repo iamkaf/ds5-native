@@ -55,6 +55,18 @@ test("only glass still rings after 120 ms among the new surfaces", () => {
   }
 });
 
+test("a kick ducks the bed and releases it", () => {
+  const off = new OfflineEngine(engine);
+  off.haptics.pcm(new Float32Array([0.5, 0]), 3000, true).release();
+  off.haptics
+    .pcm(new Float32Array([0, 0.25]), 3000)
+    .setPriority(1)
+    .setDucking(0.5, 0, 0)
+    .release();
+  assert.deepEqual([...off.render(2, 3000)], [0.25, 0.25, 0.5, 0]);
+  off.free();
+});
+
 test("tone, pcm and errors", () => {
   const off = new OfflineEngine(engine);
   off.haptics.tone({ freq: 60, hold: 0.05, decay: 0, pan: 1 });

@@ -36,6 +36,7 @@ func _init() -> void:
 	test_triggers()
 	test_effects()
 	test_footsteps()
+	test_ducking()
 	test_tone_and_pcm()
 	test_spatial()
 	test_hub_idle()
@@ -150,6 +151,16 @@ func test_footsteps() -> void:
 	var heavy := DualSenseOfflineEngine.new()
 	heavy.play_effect("footstep", PackedFloat32Array([0, 1, 1.0]))
 	check(rms(heavy.render_until_idle(2.0)).y > rms(light.render_until_idle(2.0)).y, "weight scales footstep strength")
+
+
+func test_ducking() -> void:
+	var eng := DualSenseOfflineEngine.new()
+	eng.play_pcm(PackedVector2Array([Vector2(0.5, 0)]), 3000, true)
+	var kick := eng.play_pcm(PackedVector2Array([Vector2(0, 0.25)]), 3000)
+	kick.set_priority(1)
+	kick.set_ducking(0.5, 0.0, 0.0)
+	var frames := eng.render(0.01, 3000)
+	check(frames[0] == Vector2(0.25, 0.25) and frames[1] == Vector2(0.5, 0), "kick ducks the bed and releases it")
 
 
 func test_tone_and_pcm() -> void:

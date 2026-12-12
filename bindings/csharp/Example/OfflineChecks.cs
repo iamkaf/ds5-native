@@ -26,6 +26,7 @@ internal static class OfflineChecks
         StructSizes();
         EffectsRenderAndFinish();
         FootstepPanning();
+        Ducking();
         TonePcmWav();
         SessionReports();
         InvalidArguments();
@@ -139,6 +140,18 @@ internal static class OfflineChecks
             bool ok = foot == Foot.Right ? right > left : left > right;
             Check(ok, $"{foot}-foot footstep is stronger on its own side (L {left:F2}, R {right:F2})");
         }
+    }
+
+    private static void Ducking()
+    {
+        using var engine = new Engine();
+        using Voice bed = engine.Haptics.PlayPcm(new float[] { 0.5f, 0f }, 3000, true);
+        using Voice kick = engine.Haptics.PlayPcm(new float[] { 0f, 0.25f }, 3000);
+        kick.SetPriority(1);
+        kick.SetDucking(0.5f, 0f, 0f);
+        var block = new float[4];
+        engine.Render(block, 3000f);
+        Check(block[0] == 0.25f && block[1] == 0.25f && block[2] == 0.5f, "kick ducks the bed and releases it");
     }
 
     private static byte[] MakeWav(int rate, short[] stereo)

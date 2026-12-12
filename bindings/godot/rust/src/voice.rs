@@ -47,6 +47,18 @@ impl DualSenseVoice {
         }
     }
 
+    /// Higher priorities can duck lower ones. Defaults to 0.
+    #[func]
+    fn set_priority(&self, priority: i32) {
+        self.voice.set_priority(priority);
+    }
+
+    /// Reduce lower-priority voices by amount (0 off, 1 mute). Ramp times in seconds.
+    #[func]
+    fn set_ducking(&self, amount: f64, attack: f64, release: f64) {
+        self.voice.set_ducking(amount as f32, attack as f32, release as f32);
+    }
+
     /// Sets live parameter 0..=3. Effects document which they read.
     #[func]
     fn set_param(&self, index: i64, value: f64) {

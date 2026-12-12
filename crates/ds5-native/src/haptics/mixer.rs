@@ -5,7 +5,8 @@
 //! output thread owns the [`Mixer`]. It only ever *tries* to lock the queue, so a game thread
 //! can never stall it, and it hands finished sources back to game threads to free.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::cmp::Reverse;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::{Frame, RenderContext, Source, Status};
@@ -37,6 +38,10 @@ impl AtomicF32 {
 struct VoiceState {
     gain: AtomicF32,
     pan: AtomicF32,
+    priority: AtomicI32,
+    duck_amount: AtomicF32,
+    duck_attack: AtomicF32,
+    duck_release: AtomicF32,
     /// NaN until the game sets one; `set_param` never stores a NaN.
     params: [AtomicF32; 4],
     /// Fade-out time in seconds once stopped; NaN while playing.
@@ -59,6 +64,24 @@ impl Voice {
     /// Sets the stereo position: `-1.0` left grip only, `0.0` both, `1.0` right grip only.
     pub fn set_pan(&self, pan: f32) {
         self.state.pan.set(pan.clamp(-1.0, 1.0));
+    }
+
+    /// Sets the ducking priority (default 0). Higher priorities can duck lower ones.
+    /// This does not change which voice is stolen when the mixer is full.
+    pub fn set_priority(&self, priority: i32) {
+        self.state.priority.store(priority, Ordering::Relaxed);
+    }
+
+    /// While this voice produces a signal, turn down lower-priority voices by `amount`
+    /// (0 disables ducking, the default; 1 silences them). Attack and release are
+    /// linear ramp times in seconds. Zero is immediate. Non-finite settings are ignored.
+    /// Overlapping kicks use the largest reduction, without stacking.
+    pub fn set_ducking(&self, amount: f32, attack: f32, release: f32) {
+        if amount.is_finite() && attack.is_finite() && release.is_finite() {
+            self.state.duck_attack.set(attack.max(0.0));
+            self.state.duck_release.set(release.max(0.0));
+            self.state.duck_amount.set(amount.clamp(0.0, 1.0));
+        }
     }
 
     /// Sets free parameter `index` (`0..4`), which the source reads from its
@@ -177,6 +200,10 @@ impl Haptics {
         let state = Arc::new(VoiceState {
             gain: AtomicF32::new(1.0),
             pan: AtomicF32::new(0.0),
+            priority: AtomicI32::new(0),
+            duck_amount: AtomicF32::zero(),
+            duck_attack: AtomicF32::zero(),
+            duck_release: AtomicF32::zero(),
             params: std::array::from_fn(|_| AtomicF32::new(f32::NAN)),
             stop: AtomicF32::new(f32::NAN),
             finished: AtomicBool::new(false),
@@ -244,6 +271,82 @@ struct Active {
     pan: f32,
     /// Remaining fade gain and its per-frame step once stopping.
     fade: Option<(f32, f32)>,
+    // Keep the envelope on the bed so release continues after the kick retires.
+    reduction: f32,
+    release_step: f32,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Duck {
+    amount: f32,
+    attack_step: f32,
+    release_step: f32,
+}
+
+impl Active {
+    fn duck_gain(&mut self, target: Duck) -> f32 {
+        if target.amount >= self.reduction {
+            self.reduction = (self.reduction + target.attack_step).min(target.amount);
+            self.release_step = target.release_step;
+        } else {
+            self.reduction = (self.reduction - self.release_step).max(target.amount);
+        }
+        1.0 - self.reduction
+    }
+
+    /// Mix one block, following only higher priorities and contributing to the next group.
+    fn mix(
+        &mut self,
+        out: &mut [Frame],
+        buf: &mut [Frame],
+        rate: f32,
+        higher: &[Duck],
+        next: &mut [Duck],
+    ) -> bool {
+        let mut ctx = RenderContext::new(rate);
+        for (k, p) in self.state.params.iter().enumerate() {
+            let x = p.get();
+            ctx.param_set[k] = !x.is_nan();
+            ctx.params[k] = if x.is_nan() { 0.0 } else { x };
+        }
+        let target_gain = self.state.gain.get();
+        let target_pan = self.state.pan.get();
+        let amount = self.state.duck_amount.get();
+        let duck = Duck {
+            amount,
+            attack_step: amount / (self.state.duck_attack.get() * rate).max(1.0),
+            release_step: amount / (self.state.duck_release.get() * rate).max(1.0),
+        };
+        let status = self.source.render(buf, &ctx);
+        // Ramp gain and pan linearly across the chunk to avoid zipper noise.
+        let step = 1.0 / out.len() as f32;
+        for (j, (o, s)) in out.iter_mut().zip(buf.iter()).enumerate() {
+            let t = (j + 1) as f32 * step;
+            let mut gain = self.gain + (target_gain - self.gain) * t;
+            let (pl, pr) = pan_gains(self.pan + (target_pan - self.pan) * t);
+            if let Some((level, dec)) = &mut self.fade {
+                gain *= *level;
+                *level = (*level - *dec).max(0.0);
+            }
+            if higher[j].amount > 0.0 || self.reduction > 0.0 {
+                gain *= self.duck_gain(higher[j]);
+            }
+            // Only audible samples key the side chain, excluding delays and muted voices.
+            for (channel, pan) in [pl, pr].into_iter().enumerate() {
+                let sample = s[channel] * gain * pan;
+                let sum = o[channel] + sample;
+                if sum.is_finite() {
+                    o[channel] = sum;
+                    if amount > next[j].amount && sample != 0.0 {
+                        next[j] = duck;
+                    }
+                }
+            }
+        }
+        self.gain = target_gain;
+        self.pan = target_pan;
+        matches!(status, Status::Finished(_)) || self.fade.is_some_and(|(l, _)| l <= 0.0)
+    }
 }
 
 /// Renders the voices of one [`Haptics`] front end. Owned by the output thread.
@@ -314,6 +417,8 @@ impl Mixer {
                 gain,
                 pan,
                 fade: None,
+                reduction: 0.0,
+                release_step: 0.0,
             });
         }
         self.incoming = incoming;
@@ -326,68 +431,40 @@ impl Mixer {
         out.fill([0.0; 2]);
         self.admit();
         let epoch = self.shared.epoch.load(Ordering::Acquire);
-        for v in &mut self.voices {
+        // Sort indices, not the voices: admission must still steal in start order.
+        // The index breaks ties, preserving the original summation order by default.
+        let mut order = [(Reverse(0), 0); MAX_VOICES];
+        let order = &mut order[..self.voices.len()];
+        for (i, v) in self.voices.iter_mut().enumerate() {
+            order[i] = (Reverse(v.state.priority.load(Ordering::Relaxed)), i);
             if v.epoch < epoch && v.state.stop.get().is_nan() {
                 v.state.stop.set(0.01);
             }
-        }
-        let master = self.shared.master.get();
-        let mut ctx = RenderContext::new(rate);
-        let mut i = 0;
-        while i < self.voices.len() {
-            let v = &mut self.voices[i];
             let stop = v.state.stop.get();
             if !stop.is_nan() && v.fade.is_none() {
                 let frames = (stop * rate).max(1.0);
                 v.fade = Some((1.0, 1.0 / frames));
             }
-            for (k, p) in v.state.params.iter().enumerate() {
-                let x = p.get();
-                ctx.param_set[k] = !x.is_nan();
-                ctx.params[k] = if x.is_nan() { 0.0 } else { x };
-            }
-            let target_gain = v.state.gain.get();
-            let target_pan = v.state.pan.get();
-            let mut finished = false;
-            let mut done = 0;
-            while done < out.len() {
-                let n = (out.len() - done).min(self.scratch.len());
-                let buf = &mut self.scratch[..n];
-                if let Status::Finished(_) = v.source.render(buf, &ctx) {
-                    finished = true;
-                }
-                // Ramp gain and pan linearly across the chunk to avoid zipper noise.
-                let step = 1.0 / n as f32;
-                let (g0, p0) = (v.gain, v.pan);
-                for (j, (o, s)) in out[done..done + n].iter_mut().zip(buf.iter()).enumerate() {
-                    let t = (j + 1) as f32 * step;
-                    let g = g0 + (target_gain - g0) * t;
-                    let (pl, pr) = pan_gains(p0 + (target_pan - p0) * t);
-                    let mut f = g;
-                    if let Some((level, dec)) = &mut v.fade {
-                        f *= *level;
-                        *level = (*level - *dec).max(0.0);
-                    }
-                    // Keep the other voices if this source or its gain makes a channel overflow.
-                    for (channel, pan) in [pl, pr].into_iter().enumerate() {
-                        let sum = o[channel] + s[channel] * f * pan;
-                        if sum.is_finite() {
-                            o[channel] = sum;
-                        }
+        }
+        order.sort_unstable();
+        let master = self.shared.master.get();
+        let mut finished = [false; MAX_VOICES];
+        for block in out.chunks_mut(BLOCK) {
+            let buf = &mut self.scratch[..block.len()];
+            let mut next = [Duck::default(); BLOCK];
+            // Publish a priority's requests only once all its peers have rendered.
+            for group in order.chunk_by(|a, b| a.0 == b.0) {
+                let higher = next;
+                for &(_, i) in group {
+                    if !finished[i] {
+                        finished[i] = self.voices[i].mix(block, buf, rate, &higher, &mut next);
                     }
                 }
-                v.gain = target_gain;
-                v.pan = target_pan;
-                done += n;
-                if finished || v.fade.is_some_and(|(l, _)| l <= 0.0) {
-                    finished = true;
-                    break;
-                }
             }
-            if finished {
+        }
+        for i in (0..self.voices.len()).rev() {
+            if finished[i] {
                 self.retire(i);
-            } else {
-                i += 1;
             }
         }
         for o in out.iter_mut() {
@@ -459,6 +536,55 @@ mod tests {
         assert!(out[0][0] > 0.0);
         assert_eq!(out[63], [0.0, 0.0]);
         assert!(!v.is_playing());
+    }
+
+    #[test]
+    fn ducking_follows_the_signal_across_blocks_and_recovers_after_retirement() {
+        for rate in [3000, 48000] {
+            let (h, mut m) = Haptics::new();
+            h.play(synth::constant(0.5).pan(-1.0));
+            let kick = h.play(crate::haptics::from_fn(|t, _| {
+                (t < 0.04).then_some([0.0, if t < 0.01 { 0.0 } else { 0.25 }])
+            }));
+            kick.set_priority(1);
+            kick.set_ducking(0.6, 0.01, 0.02);
+            let mut out = vec![[0.0; 2]; rate / 10];
+            for block in out.chunks_mut(97) {
+                m.render(block, rate as f32);
+            }
+            let sample = |ms: usize| out[ms * rate / 1000 - 1][0];
+            assert_eq!(sample(10), 0.5);
+            assert!((sample(15) - 0.35).abs() < 1e-4);
+            assert!((sample(30) - 0.2).abs() < 1e-4);
+            assert_eq!(out[rate * 3 / 100][1], 0.25);
+            assert!((sample(50) - 0.35).abs() < 1e-4);
+            assert_eq!(sample(70), 0.5);
+            assert!(!kick.is_playing());
+            assert_eq!(h.active_voices(), 1);
+        }
+    }
+
+    #[test]
+    fn strongest_kick_wins_and_spares_peers_and_higher_priorities() {
+        let (h, mut m) = Haptics::new();
+        let kick = h.play(synth::constant(0.125).pan(1.0));
+        kick.set_priority(1);
+        h.play(synth::constant(0.5).pan(-1.0));
+        let peer = h.play(synth::constant(0.125).pan(1.0));
+        peer.set_priority(1);
+        h.play(synth::constant(0.125).pan(1.0)).set_priority(2);
+        // Priorities alone leave the mix unchanged.
+        assert_eq!(render(&mut m, 1), [[0.5, 0.375]]);
+        kick.set_ducking(0.5, 0.0, 0.0);
+        peer.set_ducking(0.75, 0.0, 0.0);
+        assert_eq!(render(&mut m, 1), [[0.125, 0.375]]);
+        peer.set_ducking(0.0, 0.0, 0.0);
+        assert_eq!(render(&mut m, 1), [[0.25, 0.375]]);
+        kick.set_ducking(2.0, -1.0, 0.0);
+        kick.set_ducking(0.0, f32::NAN, 1.0);
+        assert_eq!(render(&mut m, 1), [[0.0, 0.375]]);
+        kick.set_gain(0.0);
+        assert_eq!(render(&mut m, 1), [[0.5, 0.25]]);
     }
 
     #[test]
