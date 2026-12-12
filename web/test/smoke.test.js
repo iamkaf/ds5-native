@@ -3,10 +3,24 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { load, OfflineEngine, Effect, Surface, DualSense } from "../src/index.js";
+import { load, OfflineEngine, Effect, Surface, DualSense } from "ds5-native";
 
-const wasm = await readFile(new URL("../src/ds5native.wasm", import.meta.url));
+const wasm = await readFile(new URL(import.meta.resolve("ds5-native/ds5native.wasm")));
 const engine = await load(wasm);
+
+test("the packaged module preserves the source exports", async () => {
+  const source = await import("../src/index.js");
+  const pkg = await import("ds5-native");
+  assert.deepEqual(Object.keys(pkg), Object.keys(source));
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === "function") {
+      assert.equal(pkg[key].name, value.name);
+      assert.equal(pkg[key].length, value.length);
+    } else {
+      assert.deepEqual(pkg[key], value);
+    }
+  }
+});
 
 test("reports its version", () => {
   assert.match(engine.version(), /^\d+\.\d+\.\d+$/);
@@ -133,7 +147,7 @@ test("session builds Bluetooth reports", () => {
 });
 
 test("a virtual controller renders haptics it can show", async (t) => {
-  const { VirtualDualSense } = await import("../src/index.js");
+  const { VirtualDualSense } = await import("ds5-native");
   const pad = new VirtualDualSense(engine);
   t.after(() => pad.close());
   assert.deepEqual(pad.input.accel, [0, 1, 0]);

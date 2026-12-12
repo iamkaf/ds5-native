@@ -1,4 +1,4 @@
-import type { HIDDeviceLike } from "../src/index.js";
+import type { HIDDeviceLike } from "ds5-native";
 
 const basic = {
   opened: false,

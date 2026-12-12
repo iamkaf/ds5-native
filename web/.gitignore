@@ -1,3 +1,4 @@
 node_modules/
 src/ds5native.wasm
 dist/
+src/index.min.js

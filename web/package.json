@@ -21,17 +21,17 @@
   },
   "bugs": "https://github.com/iamkaf/ds5-native/issues",
   "type": "module",
-  "main": "./src/index.js",
+  "main": "./src/index.min.js",
   "types": "./src/index.d.ts",
   "exports": {
     ".": {
       "types": "./src/index.d.ts",
-      "default": "./src/index.js"
+      "default": "./src/index.min.js"
     },
     "./ds5native.wasm": "./src/ds5native.wasm"
   },
   "files": [
-    "src/index.js",
+    "src/index.min.js",
     "src/index.d.ts",
     "src/ds5native.wasm",
     "README.md"
@@ -39,6 +39,8 @@
   "sideEffects": false,
   "scripts": {
     "build:wasm": "cargo rustc --locked --profile web -p ds5-native-ffi --target wasm32-unknown-unknown -- -Clink-arg=--compress-relocations && cp ../target/wasm32-unknown-unknown/web/ds5native.wasm src/",
+    "prepack": "node scripts/minify.mjs",
+    "pretest": "node scripts/minify.mjs",
     "test": "node --test test/*.test.js",
     "lint": "oxlint src test demo scripts",
     "fmt": "oxfmt src test demo scripts",

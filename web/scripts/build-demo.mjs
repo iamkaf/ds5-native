@@ -1,7 +1,7 @@
 // Assembles the studio into dist/demo: the page, the package it imports, Three.js and assets.
 // Every JavaScript file is minified on the way (oxc-minify); nothing is bundled.
-import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { minifySync } from "oxc-minify";
+import { cp, mkdir, readdir, rm } from "node:fs/promises";
+import { minify } from "./minify.mjs";
 
 const root = new URL("../", import.meta.url);
 const out = new URL("dist/demo/", root);
@@ -9,13 +9,8 @@ const copy = async (from, to) => {
   const src = new URL(from, root);
   const dst = new URL(to, out);
   if (!from.endsWith(".js")) return cp(src, dst, { recursive: true });
-  const { code, errors } = minifySync(from, await readFile(src, "utf8"), {
-    compress: true,
-    mangle: true,
-  });
-  if (errors.length) throw new Error(`${from}: ${errors[0].message}`);
   await mkdir(new URL(".", dst), { recursive: true });
-  await writeFile(dst, code);
+  await minify(src, dst);
 };
 
 await rm(new URL("dist/", root), { recursive: true, force: true });
