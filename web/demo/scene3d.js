@@ -10,7 +10,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
-import { ANCHORS, Twin, glow } from "./twin.js";
+import { Twin, glow } from "./twin.js";
 
 // Where the twin sits per screen: centre as a fraction of the viewport, width as a fraction of the
 // viewport's shorter dimension (scaled for wide screens), and a turn toward the viewer.
@@ -30,7 +30,7 @@ const NARROW = {
 // Bloom is selective: a second pass renders only what is meant to glow (meshes marked
 // userData.glow, plus particles and sprites), everything else black, and that is blurred and added
 // on top. White plastic never blooms, however it is lit.
-const LIGHT = 0.8; // lightbar luminance: low enough to keep its hue, bloom does the glow
+const LIGHT = 0.4; // lightbar luminance: low enough to keep its hue, bloom does the glow
 
 const MIX_SHADER = {
   uniforms: { baseTexture: { value: null }, bloomTexture: { value: null } },
@@ -51,8 +51,6 @@ const MIX_SHADER = {
 
 // The viewer's eye looks down on the controller in their hands at this angle.
 const EYE = 1.08;
-// Pose shown without motion data: held in two hands, top edge raised.
-const HELD = 0.74;
 
 function sprite(stops) {
   const c = document.createElement("canvas");
@@ -159,12 +157,11 @@ export class Stage {
     this.shake = new THREE.Group();
     this.rig.add(this.shake);
     scene.add(this.rig);
-    this.layoutName = "welcome";
+    this.setLayout("welcome");
     this.placed = null;
     this.shown = new THREE.Quaternion();
     this.world = null; // controller orientation (model -> world), when known
     this.drag = { yaw: 0, pitch: 0 };
-    this.lightbarMats = [];
 
     const render = new RenderPass(scene, this.camera);
     this.bloomComposer = new EffectComposer(renderer);
@@ -293,17 +290,8 @@ export class Stage {
     draco.dispose();
     const twin = new Twin(gltf.scene);
     this.twin = twin;
-    twin.model.traverse((o) => {
-      if (!o.isMesh) return;
-      const m = o.material;
-      if (m.name === "lightbar") {
-        o.userData.glow = true;
-        if (!this.lightbarMats.includes(m)) this.lightbarMats.push(m);
-      }
-      if (m.name !== "clear-cap") m.envMapIntensity = 0.4;
-    });
     this.shake.add(twin.model);
-    this.setLightbar([47, 111, 235]);
+    twin.setLightbarColor(this.lightbarColor);
     return twin;
   }
 
@@ -320,8 +308,10 @@ export class Stage {
   }
 
   /** "welcome" | "home" | "scene" | "motion" */
-  setLayout(name) {
+  setLayout(name, showTriggers = false) {
     this.layoutName = name;
+    // Without sensor input, turn the top edge into view for the L2/R2 callouts.
+    this.heldPitch = showTriggers ? 1.12 : 0.18;
   }
 
   setTint(hex) {
@@ -330,7 +320,6 @@ export class Stage {
 
   setLightbar([r, g, b]) {
     this.lightbarColor.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
-    for (const m of this.lightbarMats) m.emissive.copy(this.lightbarColor);
     this.twin?.setLightbarColor(this.lightbarColor);
   }
 
@@ -423,11 +412,11 @@ export class Stage {
   // -------------------------------------------------------------------------------------------
   // Projection for callouts
 
-  /** Where a named anchor (see ANCHORS) lands on screen, in CSS pixels. */
+  /** Where a control lands on screen, in CSS pixels. */
   project(name) {
-    const a = ANCHORS[name];
-    if (!a || !this.twin) return null;
-    const v = this.twin.model.localToWorld(new THREE.Vector3(...a)).project(this.camera);
+    const v = this.twin?.anchor(name);
+    if (!v) return null;
+    v.project(this.camera);
     return { x: ((v.x + 1) / 2) * this.size.w, y: ((1 - v.y) / 2) * this.size.h };
   }
 
@@ -439,9 +428,10 @@ export class Stage {
     let x1 = -Infinity;
     let y1 = -Infinity;
     const v = new THREE.Vector3();
-    for (const x of [-1, 1])
-      for (const y of [-0.65, 0.65])
-        for (const z of [-0.4, 0.4]) {
+    const { min, max } = this.twin.bounds;
+    for (const x of [min.x, max.x])
+      for (const y of [min.y, max.y])
+        for (const z of [min.z, max.z]) {
           this.twin.model.localToWorld(v.set(x, y, z)).project(this.camera);
           const sx = ((v.x + 1) / 2) * this.size.w;
           const sy = ((1 - v.y) / 2) * this.size.h;
@@ -490,7 +480,7 @@ export class Stage {
     let world = this.world;
     if (!world) {
       const held = new THREE.Quaternion().setFromEuler(
-        new THREE.Euler(HELD + this.drag.pitch, 0, this.drag.yaw, "ZXY"),
+        new THREE.Euler(this.heldPitch + this.drag.pitch, 0, this.drag.yaw, "ZXY"),
       );
       world = held;
       // Ease the preview back to its resting pose after a drag.
@@ -576,7 +566,7 @@ export class Stage {
     }
 
     const lightbar = glow(this.lightbarColor, LIGHT + flash * 3);
-    for (const m of this.lightbarMats) m.emissiveIntensity = lightbar;
+    for (const m of this.twin?.lightbar ?? []) m.emissiveIntensity = lightbar;
     this.bloom.strength = 0.35 + Math.min(0.4, flash * 0.3);
     this.#renderBloom();
     this.composer.render();

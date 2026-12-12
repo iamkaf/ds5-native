@@ -125,7 +125,8 @@ function show(name) {
   screen = name;
   app.dataset.screen = name;
   for (const id of ["welcome", "home", "scene"]) $(`#${id}`).hidden = id !== name;
-  stage?.setLayout(name === "scene" ? (active?.layout ?? "scene") : name);
+  const showTriggers = controls().some(([key]) => key === "l2" || key === "r2");
+  stage?.setLayout(name === "scene" ? (active?.layout ?? "scene") : name, showTriggers);
   renderLegend();
 }
 
@@ -663,6 +664,7 @@ async function main() {
       try {
         stage = new Stage($("#three"));
         stage.setTint(getComputedStyle(document.documentElement).getPropertyValue("--tint").trim());
+        stage.setLightbar(out.lightbar);
         if (pad) setFocus(focus, false);
         stage
           .load(new URL("./assets/dualsense.glb", import.meta.url).href)

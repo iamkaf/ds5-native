@@ -74,6 +74,8 @@ export class Callouts {
     if (!b || this.opacity < 0.01) return;
     const W = innerWidth;
     const H = innerHeight;
+    // Leave the scene's 48vw text column clear, including when the shoulders turn forward.
+    const left = stage.layoutName === "scene" ? W * 0.48 - MARGIN / 2 : MARGIN;
     const cx = (b.x0 + b.x1) / 2;
     const placed = this.items.map((it) => {
       const p = stage.project(it.g);
@@ -95,9 +97,7 @@ export class Callouts {
       if (overflow > 0) for (const q of group) q.y -= overflow;
       for (const q of group) {
         const edge =
-          side < 0
-            ? Math.max(b.x0 - 36, q.it.w + MARGIN)
-            : Math.min(b.x1 + 36, W - q.it.w - MARGIN);
+          side < 0 ? Math.max(b.x0 - 36, q.it.w + left) : Math.min(b.x1 + 36, W - q.it.w - MARGIN);
         const x = side < 0 ? edge - q.it.w : edge;
         // Smooth the vertical position so labels glide rather than jitter with hand tremor.
         q.it.y = q.it.y === null ? q.y : q.it.y + (q.y - q.it.y) * Math.min(1, dt * 14);
