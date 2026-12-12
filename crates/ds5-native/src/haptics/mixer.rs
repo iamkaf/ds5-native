@@ -184,6 +184,7 @@ impl Haptics {
             shared: shared.clone(),
             voices: Vec::with_capacity(MAX_VOICES),
             incoming: Vec::with_capacity(16),
+            releases: Vec::with_capacity(MAX_VOICES),
             scratch: vec![[0.0; 2]; BLOCK].into_boxed_slice(),
         };
         (Haptics { shared }, mixer)
@@ -273,37 +274,41 @@ struct Active {
     fade: Option<(f32, f32)>,
     // Seconds of activity left across brief gaps in the waveform.
     hold: f32,
-    // Keep the envelope on the bed so release continues after the kick retires.
-    reduction: f32,
-    release_step: f32,
+    priority: i32,
+    duck: Reduction,
 }
 
 #[derive(Clone, Copy, Default)]
-struct Duck {
-    amount: f32,
-    attack_step: f32,
+struct Reduction {
+    level: f32,
     release_step: f32,
 }
 
-impl Active {
-    fn duck_gain(&mut self, target: Duck) -> f32 {
-        if target.amount >= self.reduction {
-            self.reduction = (self.reduction + target.attack_step).min(target.amount);
-            self.release_step = target.release_step;
-        } else {
-            self.reduction = (self.reduction - self.release_step).max(target.amount);
-        }
-        1.0 - self.reduction
+impl Reduction {
+    fn release(&mut self) {
+        self.level = (self.level - self.release_step).max(0.0);
     }
 
+    fn release_into(&mut self, next: &mut [f32]) {
+        for reduction in next {
+            self.release();
+            if self.level == 0.0 {
+                break;
+            }
+            *reduction = reduction.max(self.level);
+        }
+    }
+}
+
+impl Active {
     /// Mix one block, following only higher priorities and contributing to the next group.
     fn mix(
         &mut self,
         out: &mut [Frame],
         buf: &mut [Frame],
         rate: f32,
-        higher: &[Duck],
-        next: &mut [Duck],
+        higher: &[f32],
+        next: &mut [f32],
     ) -> bool {
         let mut ctx = RenderContext::new(rate);
         for (k, p) in self.state.params.iter().enumerate() {
@@ -314,11 +319,8 @@ impl Active {
         let target_gain = self.state.gain.get();
         let target_pan = self.state.pan.get();
         let amount = self.state.duck_amount.get();
-        let duck = Duck {
-            amount,
-            attack_step: amount / (self.state.duck_attack.get() * rate).max(1.0),
-            release_step: amount / (self.state.duck_release.get() * rate).max(1.0),
-        };
+        let attack_step = amount / (self.state.duck_attack.get() * rate).max(1.0);
+        let release_step = amount / (self.state.duck_release.get() * rate).max(1.0);
         let status = self.source.render(buf, &ctx);
         let end = match status {
             Status::Playing => buf.len(),
@@ -334,9 +336,7 @@ impl Active {
                 gain *= *level;
                 *level = (*level - *dec).max(0.0);
             }
-            if higher[j].amount > 0.0 || self.reduction > 0.0 {
-                gain *= self.duck_gain(higher[j]);
-            }
+            gain *= 1.0 - higher[j];
             let mut audible = false;
             for (channel, pan) in [pl, pr].into_iter().enumerate() {
                 let sample = s[channel] * gain * pan;
@@ -354,9 +354,15 @@ impl Active {
             } else {
                 self.hold = (self.hold - ctx.dt()).max(0.0);
             }
-            if self.hold > 0.0 && amount > next[j].amount {
-                next[j] = duck;
+            let target = if self.hold > 0.0 { amount } else { 0.0 };
+            if target >= self.duck.level {
+                self.duck.level = (self.duck.level + attack_step).min(target);
+                self.duck.release_step = release_step;
+            } else {
+                self.duck.release();
+                self.duck.level = self.duck.level.max(target);
             }
+            next[j] = next[j].max(self.duck.level);
         }
         self.gain = target_gain;
         self.pan = target_pan;
@@ -370,6 +376,9 @@ pub struct Mixer {
     voices: Vec<Active>,
     incoming: Vec<Pending>,
     scratch: Box<[Frame]>,
+    // Retiring a kick frees its voice slot immediately. Its release still participates
+    // at the same priority until it reaches zero.
+    releases: Vec<(i32, Reduction)>,
 }
 
 impl std::fmt::Debug for Mixer {
@@ -409,6 +418,13 @@ impl Mixer {
     fn retire(&mut self, index: usize) {
         // Keeps `voices` in start order, so `admit` steals the oldest.
         let v = self.voices.remove(index);
+        if v.duck.level > v.duck.release_step {
+            // Bound release storage just like voice storage, replacing the oldest first.
+            if self.releases.len() == MAX_VOICES {
+                self.releases.remove(0);
+            }
+            self.releases.push((v.priority, v.duck));
+        }
         self.bury(v);
     }
 
@@ -433,8 +449,8 @@ impl Mixer {
                 pan,
                 fade: None,
                 hold: 0.0,
-                reduction: 0.0,
-                release_step: 0.0,
+                priority: 0,
+                duck: Reduction::default(),
             });
         }
         self.incoming = incoming;
@@ -449,10 +465,16 @@ impl Mixer {
         let epoch = self.shared.epoch.load(Ordering::Acquire);
         // Sort indices, not the voices: admission must still steal in start order.
         // The index breaks ties, preserving the original summation order by default.
-        let mut order = [(Reverse(0), 0); MAX_VOICES];
-        let order = &mut order[..self.voices.len()];
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+        enum Track {
+            Voice(usize),
+            Release(usize),
+        }
+        let mut order = [(Reverse(0), Track::Voice(0)); 2 * MAX_VOICES];
+        let order = &mut order[..self.voices.len() + self.releases.len()];
         for (i, v) in self.voices.iter_mut().enumerate() {
-            order[i] = (Reverse(v.state.priority.load(Ordering::Relaxed)), i);
+            v.priority = v.state.priority.load(Ordering::Relaxed);
+            order[i] = (Reverse(v.priority), Track::Voice(i));
             if v.epoch < epoch && v.state.stop.get().is_nan() {
                 v.state.stop.set(0.01);
             }
@@ -462,26 +484,38 @@ impl Mixer {
                 v.fade = Some((1.0, 1.0 / frames));
             }
         }
+        for (i, &(priority, _)) in self.releases.iter().enumerate() {
+            order[self.voices.len() + i] = (Reverse(priority), Track::Release(i));
+        }
         order.sort_unstable();
         let master = self.shared.master.get();
         let mut finished = [false; MAX_VOICES];
         for block in out.chunks_mut(BLOCK) {
             let buf = &mut self.scratch[..block.len()];
-            let mut next = [Duck::default(); BLOCK];
+            let mut next = [0.0; BLOCK];
             // Publish a priority's requests only once all its peers have rendered.
             for group in order.chunk_by(|a, b| a.0 == b.0) {
                 let higher = next;
-                for &(_, i) in group {
-                    if !finished[i] {
-                        finished[i] = self.voices[i].mix(block, buf, rate, &higher, &mut next);
+                for &(_, track) in group {
+                    let next = &mut next[..block.len()];
+                    match track {
+                        Track::Voice(i) if !finished[i] => {
+                            finished[i] = self.voices[i].mix(block, buf, rate, &higher, next);
+                        }
+                        Track::Voice(i) => self.voices[i].duck.release_into(next),
+                        Track::Release(i) => self.releases[i].1.release_into(next),
                     }
                 }
             }
         }
+        self.releases.retain(|(_, duck)| duck.level > 0.0);
         for i in (0..self.voices.len()).rev() {
             if finished[i] {
                 self.retire(i);
             }
+        }
+        if self.voices.is_empty() {
+            self.releases.clear();
         }
         for o in out.iter_mut() {
             o[0] = soft_clip(o[0] * master);
@@ -501,6 +535,39 @@ mod tests {
         let mut out = vec![[0.0; 2]; frames];
         m.render(&mut out, 3000.0);
         out
+    }
+
+    #[test]
+    fn overlapping_kicks_use_the_largest_current_reduction() {
+        let (h, mut m) = Haptics::new();
+        h.play(synth::constant(0.5).pan(-1.0));
+        for (amount, attack) in [(0.6, 0.0), (1.0, 0.1)] {
+            let kick = h.play(synth::constant(0.125).pan(1.0));
+            kick.set_priority(1);
+            kick.set_ducking(amount, attack, 0.0);
+        }
+        let out = render(&mut m, 300);
+        assert!((out[29][0] - 0.2).abs() < 1e-5, "{:?}", out[29]);
+        assert!((out[239][0] - 0.1).abs() < 1e-5);
+    }
+
+    #[test]
+    fn overlapping_releases_survive_retirement_in_either_order() {
+        for times in [[0.01, 0.2], [0.2, 0.01]] {
+            let (h, mut m) = Haptics::new();
+            h.play(synth::constant(0.5).pan(-1.0));
+            for release in times {
+                let kick =
+                    h.play(crate::haptics::from_fn(|t, _| (t < 0.01).then_some([0.0, 0.125])));
+                kick.set_priority(1);
+                kick.set_ducking(1.0, 0.0, release);
+            }
+            render(&mut m, 60);
+            assert_eq!(h.active_voices(), 1);
+            let out = render(&mut m, 600);
+            assert!((out[269][0] - 0.25).abs() < 1e-5, "{times:?}: {:?}", out[269]);
+            assert_eq!(out[599][0], 0.5);
+        }
     }
 
     #[test]

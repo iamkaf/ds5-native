@@ -97,7 +97,7 @@ All voices start at priority 0 with ducking off. Call `voice.set_priority(1)` an
 `voice.set_ducking(amount, attack, release)` on an impact to lower the level of every
 voice below priority 1. The amount is the fraction to remove (0 disables, 1 mutes).
 Attack and release are linear ramp times in seconds. A delayed or silent voice does
-not trigger the reduction. Overlapping kicks use the largest amount. The bed's gain
+not trigger the reduction. Each kick ramps independently. The largest current reduction wins. The bed's gain
 and pan controls still work during the ramp. Priority has no effect on voice stealing.
 See the [impact recipe](recipes.md#duck-a-bed-under-impacts).
 
