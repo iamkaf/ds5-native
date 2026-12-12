@@ -433,10 +433,16 @@ fn pan_gains(pan: f32) -> (f32, f32) {
 }
 
 #[inline]
-fn soft_clip(x: f32) -> f32 {
+fn limit(frame: Frame, master: f32) -> Frame {
+    // Limit the louder grip and preserve the pan, including during overload.
     const T: f32 = 0.8;
-    let a = x.abs();
-    if a <= T { x } else { x.signum() * (T + (1.0 - T) * ((a - T) / (1.0 - T)).tanh()) }
+    let peak = frame[0].abs().max(frame[1].abs());
+    let level = peak * master;
+    if level <= T {
+        return frame.map(|x| x * master);
+    }
+    let limited = T + (1.0 - T) * ((level - T) / (1.0 - T)).tanh();
+    frame.map(|x| x / peak * limited)
 }
 
 impl Mixer {
@@ -574,8 +580,7 @@ impl Mixer {
             self.releases.clear();
         }
         for o in out.iter_mut() {
-            o[0] = soft_clip(o[0] * master);
-            o[1] = soft_clip(o[1] * master);
+            *o = limit(*o, master);
         }
         self.shared.active.store(self.voices.len(), Ordering::Relaxed);
         !self.voices.is_empty()
@@ -860,6 +865,16 @@ mod tests {
         assert_eq!(render(&mut m, 1), [[0.0, 0.375]]);
         kick.set_gain(0.0);
         assert_eq!(render(&mut m, 1), [[0.5, 0.25]]);
+    }
+
+    #[test]
+    fn limiting_preserves_the_grip_balance() {
+        let (h, mut m) = Haptics::new();
+        h.play(synth::constant(0.6).pan(-0.35));
+        h.set_master_gain(2.0);
+        let [near, far] = render(&mut m, 1)[0];
+        assert!(near > 0.8 && near <= 1.0);
+        assert!((far - near * 0.65).abs() < 1e-6, "{near}, {far}");
     }
 
     #[test]

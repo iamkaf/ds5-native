@@ -26,7 +26,8 @@ voice.set_gain / set_pan /        master gain, soft limiter
   plays: `set_gain`, `set_pan`, `set_param(i, value)`, `stop`, `stop_with_fade`. These only
   write atomics.
 - The **mixer** runs on the controller's output thread with preallocated buffers. Up to 64
-  voices play at once; starting another stops the oldest.
+  voices play at once. Starting another stops the oldest. The soft limiter applies
+  the same gain to both grips so loud peaks keep their stereo position.
 - `Haptics::set_master_gain` is the place for a player-facing intensity setting.
 
 ## What feels good

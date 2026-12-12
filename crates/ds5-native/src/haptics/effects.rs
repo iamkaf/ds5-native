@@ -946,7 +946,10 @@ mod tests {
         for rate in [3000, 48000] {
             for &surface in Surface::ALL {
                 for (foot, near) in [(Foot::Left, 0), (Foot::Right, 1)] {
-                    let out = render_offline(footstep(surface, foot, 1.0), rate, 1.0);
+                    let (h, mut mixer) = crate::haptics::Haptics::new();
+                    h.play_boxed(footstep(surface, foot, 1.0));
+                    let mut out = vec![[0.0; 2]; rate / 2];
+                    mixer.render(&mut out, rate as f32);
                     assert!(out.iter().any(|f| f[near] != 0.0));
                     assert!(
                         out.iter().all(|f| (f[1 - near] - f[near] * 0.65).abs() < 1e-6),
