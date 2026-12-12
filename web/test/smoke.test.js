@@ -263,3 +263,14 @@ test("failed initialization only closes a device this call opened", async () => 
     assert.equal(device.opened, alreadyOpen);
   }
 });
+
+test("a redundant session can close without disconnecting the winner", async (t) => {
+  const device = hidDevice();
+  const first = await DualSense.open(engine, device);
+  t.after(() => first.close());
+  const extra = await DualSense.open(engine, device);
+  await extra.close({ keepDeviceOpen: true });
+  assert.equal(device.opened, true);
+  assert.equal(extra.closed, true);
+  assert.equal(first.closed, false);
+});

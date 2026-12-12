@@ -620,7 +620,9 @@ function onImu() {
 }
 
 async function begin(p, isPreview) {
-  if (pad) return;
+  // The picker, preview and auto-reconnect can all finish in the same startup.
+  // Only the first session wins, even when two sessions share one HID device.
+  if (pad) return p.close({ keepDeviceOpen: !!pad.device && pad.device === p.device });
   pad = p;
   preview = isPreview;
   prevButtons = pad.input.buttons;
@@ -647,6 +649,7 @@ function end() {
     console.warn(e);
   }
   pad.removeEventListener("input", onImu);
+  pad.close().catch((e) => console.warn("disconnect cleanup failed", e));
   active = null;
   pad = null;
   show("welcome");
@@ -719,7 +722,7 @@ async function main() {
   else if ("hid" in navigator) {
     // Reconnect a controller this site was already given, without blocking the buttons.
     DualSense.known(engine)
-      .then((known) => known.length && !pad && begin(known[0], false))
+      .then((known) => Promise.all(known.map((p) => begin(p, false))))
       .catch((e) => console.warn("reconnect failed", e));
   }
   window.studio = {

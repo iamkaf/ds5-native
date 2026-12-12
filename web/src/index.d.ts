@@ -240,7 +240,8 @@ export declare class DualSense extends EventTarget {
   setTrigger(which: "left" | "right", effect: TriggerEffect): void;
   /** The haptics block last sent to the grips: 32 frames, interleaved left/right. */
   lastBlock(out?: Float32Array): Float32Array;
-  close(): Promise<void>;
+  /** Frees this session. By default also closes the underlying HID device. */
+  close(options?: { keepDeviceOpen?: boolean }): Promise<void>;
 }
 
 /** A stand-in controller with no hardware: same API, input set by the page. */

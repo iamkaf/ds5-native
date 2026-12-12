@@ -590,9 +590,9 @@ export class DualSense extends EventTarget {
     return this.#dispose(this.#ownsDevice);
   }
 
-  /** Stops the pump and closes the device. */
-  async close() {
-    await this.#dispose(true);
+  /** Stops the pump. Keep a shared HID device open if another session still uses it. */
+  async close({ keepDeviceOpen = false } = {}) {
+    await this.#dispose(!keepDeviceOpen);
   }
 
   async #dispose(closeDevice) {
