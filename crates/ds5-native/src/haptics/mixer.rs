@@ -331,6 +331,20 @@ impl Reduction {
     }
 }
 
+#[inline]
+fn mix_frame(o: &mut Frame, s: Frame, gain: f32, pl: f32, pr: f32) -> bool {
+    let mut audible = false;
+    for (channel, pan) in [pl, pr].into_iter().enumerate() {
+        let sample = s[channel] * gain * pan;
+        let sum = o[channel] + sample;
+        if sum.is_finite() {
+            o[channel] = sum;
+            audible |= sample.abs() > super::SILENCE;
+        }
+    }
+    audible
+}
+
 impl Active {
     /// Mix one block, following only higher priorities and contributing to the next group.
     fn mix(
@@ -349,17 +363,34 @@ impl Active {
         }
         let target_gain = self.state.gain.get();
         let target_pan = self.state.pan.get();
-        let dt = 1.0 / f64::from(rate);
         // If an update is in progress, keep the previous complete snapshot for this block.
         if let Ok(settings) = self.state.ducking.try_lock() {
             self.settings = *settings;
         }
+        let status = self.source.render(buf, &ctx);
+
+        // Steady voices can still be ducked, but neither request nor release a
+        // reduction. Keep the sample * gain * pan order even for constant gains.
+        if self.settings.amount == 0.0
+            && self.duck.level == 0.0
+            && self.fade.is_none()
+            && self.gain == target_gain
+            && self.pan == target_pan
+        {
+            self.hold = 0.0;
+            let (pl, pr) = pan_gains(self.pan);
+            for ((o, &s), &reduction) in out.iter_mut().zip(buf.iter()).zip(higher) {
+                mix_frame(o, s, self.gain * (1.0 - reduction), pl, pr);
+            }
+            return matches!(status, Status::Finished(_));
+        }
+
+        let dt = 1.0 / f64::from(rate);
         let amount = f64::from(self.settings.amount);
         let attack_step = amount * dt / f64::from(self.settings.attack).max(dt);
         let release = self.settings.release;
         let release_per_second =
             if release > 0.0 { amount / f64::from(release) } else { f64::INFINITY };
-        let status = self.source.render(buf, &ctx);
         let end = match status {
             Status::Playing => buf.len(),
             Status::Finished(n) => n,
@@ -375,15 +406,7 @@ impl Active {
                 *level = (*level - *dec).max(0.0);
             }
             gain *= 1.0 - higher[j];
-            let mut audible = false;
-            for (channel, pan) in [pl, pr].into_iter().enumerate() {
-                let sample = s[channel] * gain * pan;
-                let sum = o[channel] + sample;
-                if sum.is_finite() {
-                    o[channel] = sum;
-                    audible |= sample.abs() > super::SILENCE;
-                }
-            }
+            let audible = mix_frame(o, *s, gain, pl, pr);
             // Bridge zero crossings for 1 ms, but never extend a source or a mute.
             if j >= end || gain <= 0.0 || amount == 0.0 {
                 self.hold = 0.0;
@@ -800,6 +823,21 @@ mod tests {
         h.play(synth::constant(f32::MAX)).set_gain(2.0);
         h.play(synth::constant(0.125));
         assert_eq!(render(&mut m, 4), [[0.375; 2]; 4]);
+    }
+
+    #[test]
+    fn steady_voice_matches_the_ramped_path_under_ducking() {
+        let mix = |amount| {
+            let (h, mut m) = Haptics::new();
+            h.with_ducking(1, 0.73, 0.007, 0.03).play(synth::ping(60.0, 0.09));
+            // No lower priorities: requesting a reduction forces the full path
+            // without changing this voice or anything else in the mix.
+            let v = h.with_ducking(0, amount, 0.0, 0.0).play(synth::sine(71.0));
+            v.set_gain(0.61);
+            v.set_pan(-0.37);
+            render(&mut m, 513).into_iter().map(|f| f.map(f32::to_bits)).collect::<Vec<_>>()
+        };
+        assert_eq!(mix(0.0), mix(0.5));
     }
 
     #[test]
