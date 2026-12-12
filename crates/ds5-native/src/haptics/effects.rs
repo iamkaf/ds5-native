@@ -251,6 +251,10 @@ pub fn grains(spec: GrainSpec) -> Grains {
 }
 
 impl Grains {
+    fn finished(&self) -> bool {
+        self.t >= self.spec.duration && self.pool.iter().all(Option::is_none)
+    }
+
     fn spawn(&mut self) {
         let Some(slot) = self.pool.iter_mut().find(|g| g.is_none()) else {
             return;
@@ -275,7 +279,11 @@ impl Source for Grains {
         let dt = ctx.dt();
         let scale = self.rate_param.map_or(1.0, |i| ctx.params[i]).max(0.0);
         let p = (self.spec.rate * scale * dt).min(1.0);
-        for f in out.iter_mut() {
+        for (i, f) in out.iter_mut().enumerate() {
+            if self.finished() {
+                out[i..].fill([0.0; 2]);
+                return Status::Finished(i);
+            }
             if self.t < self.spec.duration && self.rng.unit() < p {
                 self.spawn();
             }
@@ -295,11 +303,7 @@ impl Source for Grains {
             *f = acc;
             self.t += dt;
         }
-        if self.t >= self.spec.duration && self.pool.iter().all(Option::is_none) {
-            Status::Finished(out.len())
-        } else {
-            Status::Playing
-        }
+        if self.finished() { Status::Finished(out.len()) } else { Status::Playing }
     }
 }
 
@@ -873,6 +877,54 @@ mod tests {
         let out = render_offline(s, rate, seconds);
         let r = rms(&out);
         (out.len(), r[0].max(r[1]))
+    }
+
+    #[test]
+    fn grain_tails_finish_at_the_same_frame_in_any_block_size() {
+        let mut source = grains(GrainSpec {
+            duration: 0.09,
+            rate: 350.0,
+            freq: (200.0, 380.0),
+            decay: (0.004, 0.014),
+            level: 0.35,
+            spread: 0.0,
+        });
+        source.rng = Rng::new(42);
+        for rate in [3000, 48000] {
+            let ctx = RenderContext::new(rate as f32);
+            let mut reference = source.clone();
+            let mut n = 0;
+            loop {
+                match reference.render(&mut [[0.0; 2]], &ctx) {
+                    Status::Playing => n += 1,
+                    Status::Finished(k) => {
+                        n += k;
+                        break;
+                    }
+                }
+                assert!(n < rate);
+            }
+            let mut out = vec![[1.0; 2]; rate];
+            assert_eq!(source.clone().render(&mut out, &ctx), Status::Finished(n));
+            assert!(out[n..].iter().all(|&f| f == [0.0; 2]));
+            for block in [32, 256, rate] {
+                let mut chain = source.clone().then(synth::constant(2.0));
+                for chunk in out.chunks_mut(block) {
+                    chain.render(chunk, &ctx);
+                }
+                assert_eq!(out.iter().position(|&f| f == [2.0; 2]), Some(n));
+            }
+        }
+    }
+
+    #[test]
+    fn leaf_and_ice_footsteps_do_not_delay_the_next_source() {
+        for (surface, limit_ms) in [(Surface::Leaves, 105), (Surface::Ice, 45)] {
+            let mut chain = footstep(surface, Foot::Left, 1.0).then(synth::constant(2.0));
+            let mut out = [[0.0; 2]; 3000];
+            chain.render(&mut out, &RenderContext::new(3000.0));
+            assert_eq!(out[3 * limit_ms], [2.0; 2], "{surface:?}");
+        }
     }
 
     #[test]
