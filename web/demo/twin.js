@@ -102,12 +102,18 @@ export class Twin {
     // Measure each surface once before the stage positions the model. Store the point
     // in the control's own space so callouts follow its movement, including stick tilt.
     this.anchors = {};
+    this.raycaster = new THREE.Raycaster();
     const control = (name) => {
       const node = scene.getObjectByName(name);
       const box = new THREE.Box3().setFromObject(node);
       const point = box.getCenter(new THREE.Vector3());
-      if (["l1", "r1", "l2", "r2"].includes(name)) point.y = box.max.y;
-      else point.z = box.max.z;
+      if (["l1", "r1", "l2", "r2"].includes(name)) {
+        // The curved shoulders fall short of the box face at its centre.
+        this.raycaster.set(point, new THREE.Vector3(0, 1, 0));
+        const hit = this.raycaster.intersectObject(node)[0];
+        if (hit) point.copy(hit.point);
+        else point.y = box.max.y;
+      } else point.z = box.max.z;
       this.anchors[name] = { node, point: node.worldToLocal(point) };
       return {
         name,
@@ -141,7 +147,6 @@ export class Twin {
       for (const m of led.materials) m.color.copy(dark);
     }
 
-    this.raycaster = new THREE.Raycaster();
     this.touchpad = scene.getObjectByName("touchpad");
     // A blue mark stays visible against white plastic even at full brightness.
     this.fingers = Array.from({ length: 2 }, () => glowSprite("#2360ff", THREE.NormalBlending));
