@@ -178,7 +178,8 @@ non-finite ones take the default in the table. `DualSense.effect_names()` lists 
 | `ui_tick`, `ui_confirm`, `ui_error` | one-shot | | |
 
 Surfaces are `SURFACE_CONCRETE`, `WOOD`, `METAL`, `GRASS`, `GRAVEL`, `SAND`, `SNOW`, `WATER`,
-`MUD`; feet are `FOOT_LEFT` and `FOOT_RIGHT`; guns are `GUN_PISTOL`, `RIFLE`, `SHOTGUN`, `SMG`,
+`MUD`, `ICE`, `GLASS`, `LEAVES` and `DRY_SOIL` (all prefixed with `SURFACE_`). Feet are
+`FOOT_LEFT` and `FOOT_RIGHT`. Guns are `GUN_PISTOL`, `RIFLE`, `SHOTGUN`, `SMG`,
 `SNIPER`. For what the effects are tuned for and how to combine them, see the
 [haptics guide](haptics.md) and the [recipes](recipes.md).
 

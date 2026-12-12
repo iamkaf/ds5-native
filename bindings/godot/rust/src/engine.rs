@@ -33,20 +33,6 @@ fn arg(args: &[f32], i: usize, default: f32) -> f32 {
     args.get(i).copied().filter(|v| v.is_finite()).unwrap_or(default)
 }
 
-fn surface(v: f32) -> Surface {
-    match v as i64 {
-        1 => Surface::Wood,
-        2 => Surface::Metal,
-        3 => Surface::Grass,
-        4 => Surface::Gravel,
-        5 => Surface::Sand,
-        6 => Surface::Snow,
-        7 => Surface::Water,
-        8 => Surface::Mud,
-        _ => Surface::Concrete,
-    }
-}
-
 fn gun(v: f32) -> Gun {
     match v as i64 {
         1 => Gun::Rifle,
@@ -61,7 +47,7 @@ fn gun(v: f32) -> Gun {
 pub fn effect_source(name: &str, args: &[f32]) -> Option<Box<dyn Source>> {
     Some(match name {
         "footstep" => effects::footstep(
-            surface(arg(args, 0, 0.0)),
+            Surface::ALL.get(arg(args, 0, 0.0) as usize).copied().unwrap_or(Surface::Concrete),
             if arg(args, 1, 0.0) >= 0.5 { Foot::Right } else { Foot::Left },
             arg(args, 2, 0.8),
         ),

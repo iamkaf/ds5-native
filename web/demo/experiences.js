@@ -115,13 +115,17 @@ const SURFACES = [
   ["Snow", [235, 242, 255]],
   ["Water", [60, 150, 240]],
   ["Mud", [140, 100, 64]],
+  ["Ice", [145, 230, 255]],
+  ["Glass", [180, 245, 220]],
+  ["Leaves", [225, 150, 55]],
+  ["Dry soil", [185, 140, 95]],
 ];
 
 const footsteps = {
   id: "footsteps",
   kicker: "Texture",
   title: "Footsteps",
-  text: "Walk across nine surfaces. Each foot lands on its own grip, and the ground tells you what it is.",
+  text: "Walk across thirteen surfaces. Each foot lands on its own grip, and the ground tells you what it is.",
   tint: "#3a2a14",
   light: [205, 185, 145],
   atmosphere: { mode: "dust", grid: 0.32 },

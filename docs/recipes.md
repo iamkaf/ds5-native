@@ -39,6 +39,10 @@ if speed01 > 0.1 && now >= next_step {
 }
 ```
 
+For brittle ground, `Surface::Ice` gives a hard click and a hairline crackle, while
+`Surface::Glass` rings after contact. Use `Surface::Leaves` for a dry crackle and
+`Surface::DrySoil` for a dull thud without the squelch of `Surface::Mud`.
+
 Landing from a jump is an impact scaled by fall speed:
 `pad.haptics().play(effects::impact((fall_speed / 15.0).min(1.0)))`.
 

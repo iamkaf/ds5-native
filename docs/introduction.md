@@ -22,7 +22,7 @@ Bluetooth or USB, and has a preview mode for anyone without one.
 ## What it does
 
 - **HD haptics** on both grip actuators: a real-time mixer with voices, live parameters,
-  spatial panning and a library of effects (footsteps on nine surfaces, rain, impacts,
+  spatial panning and a library of effects (footsteps on thirteen surfaces, rain, impacts,
   explosions, weapons, engines, weather, UI). See [Haptics](haptics.md) and
   [Recipes](recipes.md).
 - **Adaptive triggers**: every known effect mode, validated and encoded.

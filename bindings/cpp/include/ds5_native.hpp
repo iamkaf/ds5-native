@@ -178,6 +178,10 @@ enum class Surface : std::uint32_t {
     Snow = DS5_SURFACE_SNOW,
     Water = DS5_SURFACE_WATER,
     Mud = DS5_SURFACE_MUD,
+    Ice = DS5_SURFACE_ICE,
+    Glass = DS5_SURFACE_GLASS,
+    Leaves = DS5_SURFACE_LEAVES,
+    DrySoil = DS5_SURFACE_DRY_SOIL,
 };
 
 enum class Foot : std::uint32_t { Left = 0, Right = 1 };

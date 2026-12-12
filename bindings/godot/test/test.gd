@@ -132,6 +132,12 @@ func test_effects() -> void:
 
 func test_footsteps() -> void:
 	print("footsteps")
+	var surfaces := [DualSense.SURFACE_ICE, DualSense.SURFACE_GLASS, DualSense.SURFACE_LEAVES, DualSense.SURFACE_DRY_SOIL]
+	check(surfaces == [9, 10, 11, 12], "new surfaces follow mud")
+	for surface in surfaces:
+		var step := DualSenseOfflineEngine.new()
+		step.play_effect("footstep", PackedFloat32Array([surface]))
+		check(peak(step.render_until_idle(1.0)).x > 0.01, "surface %d makes contact" % surface)
 	var level := {}
 	for foot in [DualSense.FOOT_LEFT, DualSense.FOOT_RIGHT]:
 		var eng := DualSenseOfflineEngine.new()

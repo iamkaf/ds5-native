@@ -130,6 +130,14 @@ impl DualSense {
     #[constant]
     const SURFACE_MUD: i64 = 8;
     #[constant]
+    const SURFACE_ICE: i64 = 9;
+    #[constant]
+    const SURFACE_GLASS: i64 = 10;
+    #[constant]
+    const SURFACE_LEAVES: i64 = 11;
+    #[constant]
+    const SURFACE_DRY_SOIL: i64 = 12;
+    #[constant]
     const FOOT_LEFT: i64 = 0;
     #[constant]
     const FOOT_RIGHT: i64 = 1;

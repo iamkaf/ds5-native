@@ -3,7 +3,7 @@
 # Cross: next surface. Circle: stop all haptics.
 extends Control
 
-const SURFACES := ["concrete", "wood", "metal", "grass", "gravel", "sand", "snow", "water", "mud"]
+const SURFACES := ["concrete", "wood", "metal", "grass", "gravel", "sand", "snow", "water", "mud", "ice", "glass", "leaves", "dry soil"]
 
 @onready var hub: DualSenseHub = $Hub
 @onready var label: Label = $Label

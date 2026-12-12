@@ -155,7 +155,7 @@ All in `haptics::effects`.
 
 | Effect | Kind | Live parameters |
 | -- | -- | -- |
-| `footstep(surface, foot, weight)` | one-shot; concrete, wood, metal, grass, gravel, sand, snow, water, mud | |
+| `footstep(surface, foot, weight)` | one-shot; concrete, wood, metal, grass, gravel, sand, snow, water, mud, ice, glass, leaves, dry soil | |
 | `impact(strength)`, `hit(strength)` | one-shot | |
 | `explosion(strength)` | one-shot, about 2 s | |
 | `gunshot(gun)` | one-shot; pistol, rifle, shotgun, SMG, sniper | |

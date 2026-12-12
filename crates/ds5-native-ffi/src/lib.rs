@@ -391,17 +391,6 @@ fn arg(args: &[f32], i: usize, default: f32) -> f32 {
 }
 
 fn effect_source(effect: u32, args: &[f32]) -> Option<Box<dyn Source>> {
-    let surface = |v: f32| match v as u32 {
-        1 => Surface::Wood,
-        2 => Surface::Metal,
-        3 => Surface::Grass,
-        4 => Surface::Gravel,
-        5 => Surface::Sand,
-        6 => Surface::Snow,
-        7 => Surface::Water,
-        8 => Surface::Mud,
-        _ => Surface::Concrete,
-    };
     let gun = |v: f32| match v as u32 {
         1 => Gun::Rifle,
         2 => Gun::Shotgun,
@@ -411,7 +400,7 @@ fn effect_source(effect: u32, args: &[f32]) -> Option<Box<dyn Source>> {
     };
     Some(match effect {
         0 => effects::footstep(
-            surface(arg(args, 0, 0.0)),
+            Surface::ALL.get(arg(args, 0, 0.0) as usize).copied().unwrap_or(Surface::Concrete),
             if arg(args, 1, 0.0) >= 0.5 { Foot::Right } else { Foot::Left },
             arg(args, 2, 0.8),
         ),

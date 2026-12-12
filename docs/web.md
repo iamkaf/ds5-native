@@ -14,7 +14,7 @@ The [web demo](demo/) shows every feature.
 ## Connect and play
 
 ```js
-import { load, DualSense } from "ds5-native";
+import { load, DualSense, Surface } from "ds5-native";
 
 const engine = await load(); // fetches ds5native.wasm next to the module
 
@@ -23,7 +23,7 @@ button.onclick = async () => {
   if (!pad) return;
   pad.setLightbar(255, 80, 0);
   pad.setTrigger("right", { mode: "weapon", start: 4, end: 6, strength: 6 });
-  pad.haptics.play("footstep", [4 /* gravel */, 0 /* left */, 0.8]);
+  pad.haptics.play("footstep", [Surface.drySoil, 0 /* left */, 0.8]);
 
   pad.addEventListener("input", () => {
     const { r2, buttons, gyro } = pad.input;

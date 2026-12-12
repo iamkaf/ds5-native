@@ -33,6 +33,10 @@ export declare const Surface: Readonly<{
   snow: 6;
   water: 7;
   mud: 8;
+  ice: 9;
+  glass: 10;
+  leaves: 11;
+  drySoil: 12;
 }>;
 
 export declare const Gun: Readonly<{ pistol: 0; rifle: 1; shotgun: 2; smg: 3; sniper: 4 }>;

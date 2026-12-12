@@ -34,6 +34,33 @@ pub enum Surface {
     Water,
     /// Heavy, sucking squelch.
     Mud,
+    /// Hard click followed by a hairline crackle.
+    Ice,
+    /// High, lingering ring.
+    Glass,
+    /// Dry crackle over a soft rustle.
+    Leaves,
+    /// Dull thud with a little give.
+    DrySoil,
+}
+
+impl Surface {
+    /// All surfaces in binding ID order. New surfaces are appended to preserve existing IDs.
+    pub const ALL: &'static [Self] = &[
+        Self::Concrete,
+        Self::Wood,
+        Self::Metal,
+        Self::Grass,
+        Self::Gravel,
+        Self::Sand,
+        Self::Snow,
+        Self::Water,
+        Self::Mud,
+        Self::Ice,
+        Self::Glass,
+        Self::Leaves,
+        Self::DrySoil,
+    ];
 }
 
 /// Which foot lands, to alternate grips while walking.
@@ -131,6 +158,47 @@ pub fn footstep(surface: Surface, foot: Foot, weight: f32) -> Box<dyn Source> {
                     .lowpass(150.0)
                     .envelope(Envelope::percussive(0.03, 0.15))
                     .gain(0.5),
+            )
+            .boxed(),
+        Surface::Ice => synth::ping(190.0, 0.035)
+            .mix(noise_burst(synth::noise().mono(), 1200.0, 0.006).gain(0.4))
+            .mix(grains(GrainSpec {
+                duration: 0.03,
+                rate: 420.0,
+                freq: (260.0, 420.0),
+                decay: (0.004, 0.014),
+                level: 0.25,
+                spread: 0.0,
+            }))
+            .boxed(),
+        Surface::Glass => synth::ping(218.0, 0.21)
+            .mix(synth::ping(436.0, 0.105).gain(0.25))
+            .mix(noise_burst(synth::noise().mono(), 440.0, 0.04).gain(0.35))
+            .gain(0.6)
+            .boxed(),
+        Surface::Leaves => grains(GrainSpec {
+            duration: 0.09,
+            rate: 350.0,
+            freq: (200.0, 380.0),
+            decay: (0.004, 0.014),
+            level: 0.35,
+            spread: 0.0,
+        })
+        .mix(
+            synth::brown_noise()
+                .mono()
+                .lowpass(200.0)
+                .envelope(Envelope::percussive(0.01, 0.06))
+                .gain(0.3),
+        )
+        .boxed(),
+        Surface::DrySoil => synth::ping(50.0, 0.07)
+            .mix(
+                synth::brown_noise()
+                    .mono()
+                    .lowpass(150.0)
+                    .envelope(Envelope::percussive(0.008, 0.09))
+                    .gain(0.7),
             )
             .boxed(),
     };
@@ -807,19 +875,20 @@ mod tests {
     #[test]
     fn noise_effects_keep_their_actuator_band_energy_over_usb() {
         fn check(name: &str, make: impl Fn() -> Box<dyn Source>, seconds: f32, runs: usize) {
-            // Average short, random contacts. Measure power after filtering to roughly
+            // Average short, random contacts. Measure energy after filtering to roughly
             // 30-300 Hz so energy above the actuators' range cannot hide a weak texture.
-            let power = |rate| {
+            let energy = |rate| {
                 (0..runs)
                     .map(|_| {
                         let band = make().highpass(30.0).lowpass(300.0);
-                        let [l, r] = rms(&render_offline(band, rate, seconds));
-                        l * l + r * r
+                        let frames = render_offline(band, rate, seconds);
+                        let [l, r] = rms(&frames);
+                        (l * l + r * r) * frames.len() as f32 / rate as f32
                     })
                     .sum::<f32>()
                     / runs as f32
             };
-            let (bt, usb) = (power(3000), power(48000));
+            let (bt, usb) = (energy(3000), energy(48000));
             assert!((0.7..1.4).contains(&(usb / bt)), "{name}: BT {bt}, USB {usb}");
         }
 
@@ -829,26 +898,21 @@ mod tests {
         check("wind", || wind(1.0).boxed(), 4.0, 4);
         check("hit", || hit(1.0).boxed(), 0.1, 64);
         check("impact", || impact(1.0).boxed(), 0.4, 32);
-        for surface in [Surface::Concrete, Surface::Wood, Surface::Metal, Surface::Water] {
+        for surface in [
+            Surface::Concrete,
+            Surface::Wood,
+            Surface::Metal,
+            Surface::Water,
+            Surface::Ice,
+            Surface::Glass,
+        ] {
             check(&format!("{surface:?}"), || footstep(surface, Foot::Left, 1.0), 0.3, 32);
         }
     }
 
-    const SURFACES: [Surface; 9] = [
-        Surface::Concrete,
-        Surface::Wood,
-        Surface::Metal,
-        Surface::Grass,
-        Surface::Gravel,
-        Surface::Sand,
-        Surface::Snow,
-        Surface::Water,
-        Surface::Mud,
-    ];
-
     #[test]
     fn one_shots_finish_and_are_felt() {
-        for s in SURFACES {
+        for &s in Surface::ALL {
             let (len, e) = energy(footstep(s, Foot::Left, 1.0), 3000, 5.0);
             assert!(len < 3000, "{s:?} too long: {len}");
             assert!(e > 0.02, "{s:?} too weak: {e}");
@@ -877,7 +941,7 @@ mod tests {
     #[test]
     fn footsteps_pan_one_texture_to_both_grips() {
         for rate in [3000, 48000] {
-            for surface in SURFACES {
+            for &surface in Surface::ALL {
                 for (foot, near) in [(Foot::Left, 0), (Foot::Right, 1)] {
                     let out = render_offline(footstep(surface, foot, 1.0), rate, 1.0);
                     assert!(out.iter().any(|f| f[near] != 0.0));

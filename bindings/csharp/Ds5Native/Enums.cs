@@ -70,7 +70,7 @@ public enum Effect : uint
     UiError = 17,
 }
 
-public enum Surface : uint { Concrete = 0, Wood, Metal, Grass, Gravel, Sand, Snow, Water, Mud }
+public enum Surface : uint { Concrete = 0, Wood, Metal, Grass, Gravel, Sand, Snow, Water, Mud, Ice, Glass, Leaves, DrySoil }
 
 public enum Gun : uint { Pistol = 0, Rifle, Shotgun, Smg, Sniper }
 

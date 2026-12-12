@@ -47,18 +47,6 @@ const TRIGGER_EFFECTS: [(&str, TriggerEffect); 9] = [
     ("multi-zone feedback", TriggerEffect::MultiFeedback([0, 0, 8, 8, 0, 0, 4, 4, 8, 8])),
 ];
 
-const SURFACES: [Surface; 9] = [
-    Surface::Concrete,
-    Surface::Wood,
-    Surface::Metal,
-    Surface::Grass,
-    Surface::Gravel,
-    Surface::Sand,
-    Surface::Snow,
-    Surface::Water,
-    Surface::Mud,
-];
-
 const GUNS: [Gun; 5] = [Gun::Pistol, Gun::Rifle, Gun::Shotgun, Gun::Smg, Gun::Sniper];
 
 struct State {
@@ -330,21 +318,22 @@ fn page_triggers(pad: &Controller, st: &mut State, s: &InputState, p: Buttons, h
 
 fn page_effects(pad: &Controller, st: &mut State, s: &InputState, p: Buttons, h: &mut String) {
     let hp = pad.haptics();
-    let _ = writeln!(h, "Cross: footstep ({:?})   D-pad up/down: surface", SURFACES[st.surface]);
+    let _ =
+        writeln!(h, "Cross: footstep ({:?})   D-pad up/down: surface", Surface::ALL[st.surface]);
     let _ =
         writeln!(h, "Circle: impact   Square: thunder   Triangle: explosion (right stick aims it)");
     let _ = writeln!(h, "L1: rain (L2 = intensity)   R1: engine (R2 = throttle)");
     let _ = writeln!(h, "D-pad left: heartbeat   D-pad right: wind   Touchpad click: UI confirm");
     if p.contains(Buttons::DOWN) {
-        st.surface = (st.surface + 1) % SURFACES.len();
-        st.say(format!("surface {:?}", SURFACES[st.surface]));
+        st.surface = (st.surface + 1) % Surface::ALL.len();
+        st.say(format!("surface {:?}", Surface::ALL[st.surface]));
     }
     if p.contains(Buttons::UP) {
-        st.surface = (st.surface + SURFACES.len() - 1) % SURFACES.len();
-        st.say(format!("surface {:?}", SURFACES[st.surface]));
+        st.surface = (st.surface + Surface::ALL.len() - 1) % Surface::ALL.len();
+        st.say(format!("surface {:?}", Surface::ALL[st.surface]));
     }
     if p.contains(Buttons::CROSS) {
-        hp.play(effects::footstep(SURFACES[st.surface], st.foot, 0.8));
+        hp.play(effects::footstep(Surface::ALL[st.surface], st.foot, 0.8));
         st.foot = if st.foot == Foot::Left { Foot::Right } else { Foot::Left };
     }
     if p.contains(Buttons::CIRCLE) {

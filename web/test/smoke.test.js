@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { load, OfflineEngine, Effect } from "../src/index.js";
+import { load, OfflineEngine, Effect, Surface } from "../src/index.js";
 
 const wasm = await readFile(new URL("../src/ds5native.wasm", import.meta.url));
 const engine = await load(wasm);
@@ -37,6 +37,22 @@ test("a right footstep is felt on the right", () => {
   }
   assert.ok(r > l * 1.2);
   off.free();
+});
+
+test("only glass still rings after 120 ms among the new surfaces", () => {
+  const surfaces = [Surface.ice, Surface.glass, Surface.leaves, Surface.drySoil];
+  assert.deepEqual(surfaces, [9, 10, 11, 12]);
+  for (const surface of surfaces) {
+    const off = new OfflineEngine(engine);
+    off.haptics.play("footstep", [surface, 0, 1]).release();
+    const frames = off.render(900, 3000);
+    assert.ok(frames.some((v) => Math.abs(v) > 0.01));
+    assert.equal(
+      frames.slice(360 * 2).some((v) => v !== 0),
+      surface === Surface.glass,
+    );
+    off.free();
+  }
 });
 
 test("tone, pcm and errors", () => {
