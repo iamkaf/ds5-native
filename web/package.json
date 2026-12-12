@@ -38,7 +38,7 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "build:wasm": "cargo build --profile dist -p ds5-native-ffi --target wasm32-unknown-unknown && cp ../target/wasm32-unknown-unknown/dist/ds5native.wasm src/",
+    "build:wasm": "cargo rustc --locked --profile web -p ds5-native-ffi --target wasm32-unknown-unknown -- -Clink-arg=--compress-relocations && cp ../target/wasm32-unknown-unknown/web/ds5native.wasm src/",
     "test": "node --test test/*.test.js",
     "lint": "oxlint src test demo scripts",
     "fmt": "oxfmt src test demo scripts",
