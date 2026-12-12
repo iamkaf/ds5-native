@@ -280,22 +280,24 @@ struct Active {
 
 #[derive(Clone, Copy, Default)]
 struct Reduction {
-    level: f32,
-    release_step: f32,
+    // A single frame of a long USB ramp can be smaller than one f32 step.
+    level: f64,
+    release_per_second: f64,
 }
 
 impl Reduction {
-    fn release(&mut self) {
-        self.level = (self.level - self.release_step).max(0.0);
+    fn release(&mut self, dt: f64) {
+        self.level = (self.level - self.release_per_second * dt).max(0.0);
     }
 
-    fn release_into(&mut self, next: &mut [f32]) {
+    fn release_into(&mut self, next: &mut [f32], rate: f32) {
+        let dt = 1.0 / f64::from(rate);
         for reduction in next {
-            self.release();
+            self.release(dt);
             if self.level == 0.0 {
                 break;
             }
-            *reduction = reduction.max(self.level);
+            *reduction = reduction.max(self.level as f32);
         }
     }
 }
@@ -318,9 +320,12 @@ impl Active {
         }
         let target_gain = self.state.gain.get();
         let target_pan = self.state.pan.get();
-        let amount = self.state.duck_amount.get();
-        let attack_step = amount / (self.state.duck_attack.get() * rate).max(1.0);
-        let release_step = amount / (self.state.duck_release.get() * rate).max(1.0);
+        let dt = 1.0 / f64::from(rate);
+        let amount = f64::from(self.state.duck_amount.get());
+        let attack_step = amount * dt / f64::from(self.state.duck_attack.get()).max(dt);
+        let release = self.state.duck_release.get();
+        let release_per_second =
+            if release > 0.0 { amount / f64::from(release) } else { f64::INFINITY };
         let status = self.source.render(buf, &ctx);
         let end = match status {
             Status::Playing => buf.len(),
@@ -357,12 +362,12 @@ impl Active {
             let target = if self.hold > 0.0 { amount } else { 0.0 };
             if target >= self.duck.level {
                 self.duck.level = (self.duck.level + attack_step).min(target);
-                self.duck.release_step = release_step;
+                self.duck.release_per_second = release_per_second;
             } else {
-                self.duck.release();
+                self.duck.release(dt);
                 self.duck.level = self.duck.level.max(target);
             }
-            next[j] = next[j].max(self.duck.level);
+            next[j] = next[j].max(self.duck.level as f32);
         }
         self.gain = target_gain;
         self.pan = target_pan;
@@ -418,7 +423,7 @@ impl Mixer {
     fn retire(&mut self, index: usize) {
         // Keeps `voices` in start order, so `admit` steals the oldest.
         let v = self.voices.remove(index);
-        if v.duck.level > v.duck.release_step {
+        if v.duck.level > 0.0 && v.duck.release_per_second.is_finite() {
             // Bound release storage just like voice storage, replacing the oldest first.
             if self.releases.len() == MAX_VOICES {
                 self.releases.remove(0);
@@ -502,8 +507,8 @@ impl Mixer {
                         Track::Voice(i) if !finished[i] => {
                             finished[i] = self.voices[i].mix(block, buf, rate, &higher, next);
                         }
-                        Track::Voice(i) => self.voices[i].duck.release_into(next),
-                        Track::Release(i) => self.releases[i].1.release_into(next),
+                        Track::Voice(i) => self.voices[i].duck.release_into(next, rate),
+                        Track::Release(i) => self.releases[i].1.release_into(next, rate),
                     }
                 }
             }
@@ -535,6 +540,31 @@ mod tests {
         let mut out = vec![[0.0; 2]; frames];
         m.render(&mut out, 3000.0);
         out
+    }
+
+    #[test]
+    fn release_time_survives_rate_changes_and_long_ramps() {
+        for (start, rate, seconds) in
+            [(3000, 48000, 0.15), (48000, 48000, 900.0), (48000, 3000, 0.15)]
+        {
+            let (h, mut m) = Haptics::new();
+            h.play(synth::constant(0.5).pan(-1.0));
+            let kick = h.play(crate::haptics::from_fn(|t, _| (t == 0.0).then_some([0.0, 0.25])));
+            kick.set_priority(1);
+            kick.set_ducking(1.0, 0.0, seconds);
+            m.render(&mut [[0.0; 2]; 2], start as f32);
+            assert!(!kick.is_playing());
+            let mut out = vec![[0.0; 2]; rate / 5];
+            m.render(&mut out, rate as f32);
+            for ms in [75, 150, 200] {
+                let expected = 0.5 * ((1.0 / start as f32 + ms as f32 / 1000.0) / seconds).min(1.0);
+                let actual = out[rate * ms / 1000 - 1][0];
+                assert!(
+                    (actual - expected).abs() < 1e-6,
+                    "{start} -> {rate}, {seconds}s: {actual} vs {expected}"
+                );
+            }
+        }
     }
 
     #[test]
