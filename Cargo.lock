@@ -20,14 +20,14 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "ds5-diag"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ds5-native",
 ]
 
 [[package]]
 name = "ds5-native"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "hidapi",
  "libc",
@@ -36,14 +36,14 @@ dependencies = [
 
 [[package]]
 name = "ds5-native-ffi"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ds5-native",
 ]
 
 [[package]]
 name = "ds5-native-godot"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ds5-native",
  "godot",
