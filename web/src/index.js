@@ -346,16 +346,6 @@ function writeTrigger(engine, p, effect) {
   (effect.zones ?? []).slice(0, 10).forEach((z, i) => v.setUint8(p + 10 + i, z));
 }
 
-function readBlock(engine, session, out) {
-  const x = engine.x;
-  const p = x.ds5_alloc(256);
-  const n = x.ds5_session_last_block(session, p, 32);
-  out.set(new Float32Array(x.memory.buffer, p, n * 2));
-  out.fill(0, n * 2);
-  x.ds5_dealloc(p, 256);
-  return out;
-}
-
 function withTimeout(promise, ms) {
   let timer;
   const timeout = new Promise((_, reject) => {
@@ -376,8 +366,76 @@ function watchDisconnects() {
   };
 }
 
+// Both controllers drive the same WASM session. Only WebHID needs a wakeup on changes.
+class ControllerSession extends EventTarget {
+  #changed;
+
+  constructor(engine, transport, changed) {
+    super();
+    this.e = engine;
+    this.transport = transport;
+    this.#changed = changed;
+    this.session = engine.x.ds5_session_new(transport === "usb" ? 0 : 1);
+    this.haptics = new Haptics(engine, engine.x.ds5_session_haptics(this.session));
+    this.trigBuf = engine.x.ds5_alloc(32);
+    this.stats = { inputReports: 0, outputReports: 0, hapticBlocks: 0, lateTicks: 0, errors: 0 };
+    this.closed = false;
+    this.next = 0;
+  }
+
+  /**
+   * The haptics block (32 frames, about 10.7 ms) last sent to the grips, interleaved left/right,
+   * for visualizers. Silent when nothing plays.
+   */
+  lastBlock(out = new Float32Array(64)) {
+    const x = this.e.x;
+    const p = this.e.scratch + 256;
+    const n = x.ds5_session_last_block(this.session, p, 32);
+    out.set(new Float32Array(x.memory.buffer, p, n * 2));
+    out.fill(0, n * 2);
+    return out;
+  }
+
+  setLightbar(r, g, b) {
+    this.e.x.ds5_session_set_lightbar(this.session, r, g, b);
+    this.#changed?.();
+  }
+
+  /** mask: bits 0..4, left to right. */
+  setPlayerLeds(mask, instant = false) {
+    this.e.x.ds5_session_set_player_leds(this.session, mask, instant ? 1 : 0);
+    this.#changed?.();
+  }
+
+  /** "off" | "on" | "pulse" */
+  setMuteLed(mode) {
+    this.e.x.ds5_session_set_mute_led(this.session, { off: 0, on: 1, pulse: 2 }[mode] ?? 0);
+    this.#changed?.();
+  }
+
+  /** Classic rumble, 0..255 each. While non-zero, HD haptics are muted by the controller. */
+  setRumble(low, high) {
+    this.e.x.ds5_session_set_rumble(this.session, low, high);
+    this.#changed?.();
+  }
+
+  /**
+   * Sets an adaptive trigger effect.
+   * @param {"left" | "right"} which
+   * @param {{ mode: string, [k: string]: any }} effect e.g. { mode: "weapon", start: 4, end: 6, strength: 6 }
+   */
+  setTrigger(which, effect) {
+    writeTrigger(this.e, this.trigBuf, effect);
+    this.e.check(
+      this.e.x.ds5_session_set_trigger(this.session, which === "left" ? 0 : 1, this.trigBuf),
+      "set trigger",
+    );
+    this.#changed?.();
+  }
+}
+
 /** A DualSense connected over WebHID. */
-export class DualSense extends EventTarget {
+export class DualSense extends ControllerSession {
   /** WebHID filters matching every supported controller, for `navigator.hid.requestDevice`. */
   static get filters() {
     return PRODUCTS.map((productId) => ({ vendorId: VENDOR_SONY, productId }));
@@ -451,21 +509,16 @@ export class DualSense extends EventTarget {
   #ownsDevice;
 
   constructor(engine, device, ownsDevice) {
-    super();
-    this.e = engine;
+    const outIds = device.collections.flatMap((c) => c.outputReports.map((r) => r.reportId));
+    super(engine, outIds.includes(0x32) ? "bluetooth" : "usb", () => {
+      // Wake the pump after a change while idle.
+      if (!this.next) this.#schedule(0);
+    });
     this.device = device;
     this.#ownsDevice = ownsDevice;
-    const outIds = device.collections.flatMap((c) => c.outputReports.map((r) => r.reportId));
-    this.transport = outIds.includes(0x32) ? "bluetooth" : "usb";
-    this.session = engine.x.ds5_session_new(this.transport === "bluetooth" ? 1 : 0);
-    this.haptics = new Haptics(engine, engine.x.ds5_session_haptics(this.session));
     this.inBuf = engine.x.ds5_alloc(128);
     this.outBuf = engine.x.ds5_alloc(MAX_REPORT);
     this.inputBuf = engine.x.ds5_alloc(72);
-    this.trigBuf = engine.x.ds5_alloc(32);
-    this.stats = { inputReports: 0, outputReports: 0, hapticBlocks: 0, lateTicks: 0, errors: 0 };
-    this.closed = false;
-    this.next = 0;
     this.timer = 0;
     this.onInput = (event) => this.#handleInput(event);
   }
@@ -505,14 +558,6 @@ export class DualSense extends EventTarget {
       this.stats.inputReports++;
       this.dispatchEvent(new Event("input"));
     }
-  }
-
-  /**
-   * The haptics block (32 frames, about 10.7 ms) last sent to the grips, interleaved left/right,
-   * for visualizers. Silent when nothing plays.
-   */
-  lastBlock(out = new Float32Array(64)) {
-    return readBlock(this.e, this.session, out);
   }
 
   /** The latest input: sticks (-1..1), triggers (0..1), buttons (Button bits), motion, touch. */
@@ -560,48 +605,6 @@ export class DualSense extends EventTarget {
       this.#send();
       this.#schedule(10);
     }
-  }
-
-  /** Wakes the pump after a change, so output goes out within 10 ms. */
-  #changed() {
-    if (!this.next) this.#schedule(0);
-  }
-
-  setLightbar(r, g, b) {
-    this.e.x.ds5_session_set_lightbar(this.session, r, g, b);
-    this.#changed();
-  }
-
-  /** mask: bits 0..4, left to right. */
-  setPlayerLeds(mask, instant = false) {
-    this.e.x.ds5_session_set_player_leds(this.session, mask, instant ? 1 : 0);
-    this.#changed();
-  }
-
-  /** "off" | "on" | "pulse" */
-  setMuteLed(mode) {
-    this.e.x.ds5_session_set_mute_led(this.session, { off: 0, on: 1, pulse: 2 }[mode] ?? 0);
-    this.#changed();
-  }
-
-  /** Classic rumble, 0..255 each. While non-zero, HD haptics are muted by the controller. */
-  setRumble(low, high) {
-    this.e.x.ds5_session_set_rumble(this.session, low, high);
-    this.#changed();
-  }
-
-  /**
-   * Sets an adaptive trigger effect.
-   * @param {"left" | "right"} which
-   * @param {{ mode: string, [k: string]: any }} effect e.g. { mode: "weapon", start: 4, end: 6, strength: 6 }
-   */
-  setTrigger(which, effect) {
-    writeTrigger(this.e, this.trigBuf, effect);
-    this.e.check(
-      this.e.x.ds5_session_set_trigger(this.session, which === "left" ? 0 : 1, this.trigBuf),
-      "set trigger",
-    );
-    this.#changed();
   }
 
   // Failed or interrupted discovery must not close a device opened by someone else.
@@ -688,20 +691,12 @@ const NEUTRAL_INPUT = Object.freeze({
  * the real engine and can be watched with `lastBlock()`, and input is whatever the page sets with
  * `setInput()`. For prototyping, previews and tests.
  */
-export class VirtualDualSense extends EventTarget {
+export class VirtualDualSense extends ControllerSession {
   /** @param {Engine} engine */
   constructor(engine) {
-    super();
-    this.e = engine;
-    this.transport = "virtual";
-    this.session = engine.x.ds5_session_new(1);
-    this.haptics = new Haptics(engine, engine.x.ds5_session_haptics(this.session));
+    super(engine, "virtual");
     this.buf = engine.x.ds5_alloc(MAX_REPORT);
-    this.trigBuf = engine.x.ds5_alloc(32);
     this.state = structuredClone(NEUTRAL_INPUT);
-    this.stats = { inputReports: 0, outputReports: 0, hapticBlocks: 0, lateTicks: 0, errors: 0 };
-    this.closed = false;
-    this.next = 0;
     this.timer = setInterval(() => this.#pump(), 5);
   }
 
@@ -730,34 +725,6 @@ export class VirtualDualSense extends EventTarget {
 
   get input() {
     return this.state;
-  }
-
-  lastBlock(out = new Float32Array(64)) {
-    return readBlock(this.e, this.session, out);
-  }
-
-  setLightbar(r, g, b) {
-    this.e.x.ds5_session_set_lightbar(this.session, r, g, b);
-  }
-
-  setPlayerLeds(mask, instant = false) {
-    this.e.x.ds5_session_set_player_leds(this.session, mask, instant ? 1 : 0);
-  }
-
-  setMuteLed(mode) {
-    this.e.x.ds5_session_set_mute_led(this.session, { off: 0, on: 1, pulse: 2 }[mode] ?? 0);
-  }
-
-  setRumble(low, high) {
-    this.e.x.ds5_session_set_rumble(this.session, low, high);
-  }
-
-  setTrigger(which, effect) {
-    writeTrigger(this.e, this.trigBuf, effect);
-    this.e.check(
-      this.e.x.ds5_session_set_trigger(this.session, which === "left" ? 0 : 1, this.trigBuf),
-      "set trigger",
-    );
   }
 
   async close() {

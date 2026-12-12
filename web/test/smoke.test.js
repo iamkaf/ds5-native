@@ -156,6 +156,13 @@ test("a virtual controller renders haptics it can show", async (t) => {
   await new Promise((r) => setTimeout(r, 60));
   const block = pad.lastBlock();
   assert.ok(block.some((s) => Math.abs(s) > 0.3));
+  const reuse = new Float32Array(64);
+  assert.equal(pad.lastBlock(reuse), reuse);
+  assert.deepEqual(reuse, block);
+  pad.setLightbar(1, 2, 3);
+  pad.setPlayerLeds(0b00100);
+  pad.setMuteLed("pulse");
+  pad.setRumble(0, 0);
   pad.setTrigger("right", { mode: "weapon", start: 4, end: 6, strength: 6 });
   assert.throws(() => pad.setTrigger("right", { mode: "weapon", start: 1, end: 6, strength: 6 }));
   let fired = 0;
