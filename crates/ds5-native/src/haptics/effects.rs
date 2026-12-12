@@ -792,6 +792,36 @@ mod tests {
     }
 
     #[test]
+    fn noise_effects_keep_their_actuator_band_energy_over_usb() {
+        fn check(name: &str, make: impl Fn() -> Box<dyn Source>, seconds: f32, runs: usize) {
+            // Average short, random contacts. Measure power after filtering to roughly
+            // 30-300 Hz so energy above the actuators' range cannot hide a weak texture.
+            let power = |rate| {
+                (0..runs)
+                    .map(|_| {
+                        let band = make().highpass(30.0).lowpass(300.0);
+                        let [l, r] = rms(&render_offline(band, rate, seconds));
+                        l * l + r * r
+                    })
+                    .sum::<f32>()
+                    / runs as f32
+            };
+            let (bt, usb) = (power(3000), power(48000));
+            assert!((0.7..1.4).contains(&(usb / bt)), "{name}: BT {bt}, USB {usb}");
+        }
+
+        check("white", || synth::noise().boxed(), 2.0, 1);
+        // Keep the expansion joints out of the measurement.
+        check("road", || road(25.0, 100.0).boxed(), 2.0, 1);
+        check("wind", || wind(1.0).boxed(), 4.0, 4);
+        check("hit", || hit(1.0).boxed(), 0.1, 64);
+        check("impact", || impact(1.0).boxed(), 0.4, 32);
+        for surface in [Surface::Concrete, Surface::Wood, Surface::Metal, Surface::Water] {
+            check(&format!("{surface:?}"), || footstep(surface, Foot::Left, 1.0), 0.3, 32);
+        }
+    }
+
+    #[test]
     fn one_shots_finish_and_are_felt() {
         let surfaces = [
             Surface::Concrete,

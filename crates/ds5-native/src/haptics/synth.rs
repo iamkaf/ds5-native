@@ -137,43 +137,59 @@ pub struct Noise {
     color: NoiseColor,
     rng: Rng,
     state: [f32; 2],
+    phase: f32,
+}
+
+impl Noise {
+    fn new(color: NoiseColor, rng: Rng) -> Self {
+        Self { color, rng, state: [0.0; 2], phase: 1.0 }
+    }
 }
 
 impl Source for Noise {
     fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
+        if self.color == NoiseColor::White {
+            // Hold each draw for one 3 kHz tick (16 USB frames). Drawing at the
+            // output rate instead spreads the same power over 16 times the bandwidth.
+            let step = (3000.0 / ctx.rate).min(1.0);
+            for f in out {
+                if self.phase >= 1.0 {
+                    self.phase -= 1.0;
+                    self.state = [self.rng.bipolar(), self.rng.bipolar()];
+                }
+                *f = self.state;
+                self.phase += step;
+            }
+            return Status::Playing;
+        }
         // Brown noise as leaky integrated white noise, normalised to roughly unit RMS
         // independently of the sample rate.
         let leak = (-TAU * 8.0 / ctx.rate).exp();
         let scale = (1.0 - leak * leak).sqrt() * 1.6;
         for f in out.iter_mut() {
             for c in 0..2 {
-                let w = self.rng.bipolar();
-                f[c] = match self.color {
-                    NoiseColor::White => w,
-                    NoiseColor::Brown => {
-                        self.state[c] = self.state[c] * leak + w * scale;
-                        self.state[c].clamp(-1.0, 1.0)
-                    }
-                };
+                self.state[c] = self.state[c] * leak + self.rng.bipolar() * scale;
+                f[c] = self.state[c].clamp(-1.0, 1.0);
             }
         }
         Status::Playing
     }
 }
 
-/// White noise.
+/// White noise clocked at up to 3 kHz to keep its strength in the actuator band
+/// consistent at higher output rates.
 pub fn noise() -> Noise {
-    Noise { color: NoiseColor::White, rng: Rng::from_entropy(), state: [0.0; 2] }
+    Noise::new(NoiseColor::White, Rng::from_entropy())
 }
 
 /// Brown noise.
 pub fn brown_noise() -> Noise {
-    Noise { color: NoiseColor::Brown, rng: Rng::from_entropy(), state: [0.0; 2] }
+    Noise::new(NoiseColor::Brown, Rng::from_entropy())
 }
 
 /// Noise with a fixed seed, for reproducible output.
 pub fn seeded_noise(color: NoiseColor, seed: u32) -> Noise {
-    Noise { color, rng: Rng::new(seed), state: [0.0; 2] }
+    Noise::new(color, Rng::new(seed))
 }
 
 /// A sine whose frequency glides from `from` to `to` Hz over `seconds`, then finishes.
@@ -285,6 +301,19 @@ mod tests {
         assert!(rw[0] > 0.5 && rw[0] < 0.65, "{rw:?}");
         assert!(rb[0] > 0.1 && rb[0] < 1.0, "{rb:?}");
         assert_ne!(w[10][0], w[10][1]);
+    }
+
+    #[test]
+    fn white_noise_clock_survives_partial_ticks() {
+        let mut noise = seeded_noise(NoiseColor::White, 7);
+        let bt = render_offline(noise.clone(), 3000, 0.01);
+        let mut usb = [[0.0; 2]; 480];
+        for chunk in usb.chunks_mut(19) {
+            noise.render(chunk, &RenderContext::new(48000.0));
+        }
+        for (sample, tick) in bt.iter().zip(usb.chunks_exact(16)) {
+            assert!(tick.iter().all(|f| f == sample));
+        }
     }
 
     #[test]
