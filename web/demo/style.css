@@ -812,10 +812,6 @@ h1 {
   font-size: 11.5px;
 }
 
-.credit a {
-  color: inherit;
-}
-
 #app[data-screen="scene"] .credit {
   visibility: hidden;
 }
