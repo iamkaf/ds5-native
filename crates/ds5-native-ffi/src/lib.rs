@@ -45,7 +45,10 @@ thread_local! {
 }
 
 fn set_error(msg: impl Into<String>) {
-    let msg = msg.into().replace('\0', " ");
+    let msg = msg.into();
+    // Only native errors can contain arbitrary text (OS errors or panic payloads).
+    #[cfg(not(target_family = "wasm"))]
+    let msg = msg.replace('\0', " ");
     LAST_ERROR.with(|e| *e.borrow_mut() = CString::new(msg).unwrap_or_default());
 }
 
@@ -225,7 +228,7 @@ fn checked_effect(effect: *const ds5_trigger_effect) -> Result<TriggerEffect, ds
     Ok(effect)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_family = "wasm"), unsafe(no_mangle))]
 pub unsafe extern "C" fn ds5_trigger_encode(
     effect: *const ds5_trigger_effect,
     out: *mut u8,
@@ -283,7 +286,7 @@ fn to_audio(a: &ds5_audio_config) -> AudioConfig {
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_family = "wasm"), unsafe(no_mangle))]
 pub unsafe extern "C" fn ds5_audio_config_default(out: *mut ds5_audio_config) {
     // SAFETY: valid out pointer or null.
     if let Some(out) = unsafe { out.as_mut() } {
@@ -909,7 +912,7 @@ pub unsafe extern "C" fn ds5_session_set_trigger(
     })
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_family = "wasm"), unsafe(no_mangle))]
 pub unsafe extern "C" fn ds5_session_set_audio(
     s: *mut ds5_session,
     audio: *const ds5_audio_config,
