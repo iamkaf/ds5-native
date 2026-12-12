@@ -1,4 +1,4 @@
-# Compress the portable DualSense.glb without applying transforms to the control pivots.
+# Compress the portable DualSense-v2.glb without applying transforms to the control pivots.
 # Usage: blender -b --factory-startup -P web/scripts/optimize-model.py -- <in.glb> <out.glb>
 import sys
 import bpy

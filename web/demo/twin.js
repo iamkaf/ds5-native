@@ -47,9 +47,6 @@ function glowSprite(color, blending = THREE.AdditiveBlending) {
 
 const approach = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
 
-// Relief over the fixed trim is only 0.48 mm at mute and about 0.38 mm on the pad.
-const TRAVEL = { mute: 0.00025, touchpad: 0.00015 };
-
 const BUTTONS = [
   "cross",
   "circle",
@@ -190,7 +187,7 @@ export class Twin {
       b.glow = on ? 1 : approach(b.glow, 0, 16, dt);
       b.node.position.copy(b.position);
       if (b.name === "l1" || b.name === "r1") b.node.translateZ(0.0005 * b.press);
-      else b.node.translateY(-(TRAVEL[b.name] ?? 0.0005) * b.press);
+      else b.node.translateY((b.name === "touchpad" ? -0.00015 : -0.0005) * b.press);
 
       if (b.name === "mute") {
         const pulse = s.mute === "pulse" ? 0.5 + 0.5 * Math.sin(performance.now() / 260) : 0;
@@ -207,7 +204,7 @@ export class Twin {
       const y = (k ? s.ry : s.ly) ?? 0;
       // Positive stick Y is down. Limit diagonal input to the same tilt as a cardinal push.
       const axis = new THREE.Vector3(y, 0, -x);
-      const angle = 0.18 * Math.min(1, axis.length());
+      const angle = 0.3 * Math.min(1, axis.length());
       const tilt = new THREE.Quaternion().setFromAxisAngle(axis.normalize(), angle);
       stick.node.quaternion.slerp(tilt.premultiply(stick.rotation), 1 - Math.exp(-45 * dt));
       const click = pressed(k ? Button.r3 : Button.l3);
@@ -219,9 +216,8 @@ export class Twin {
 
     this.triggers.forEach((trigger, k) => {
       trigger.press = approach(trigger.press, s[trigger.name] ?? 0, 45, dt);
-      // At 0.06 radians the top edge starts to intersect a depressed bumper.
       trigger.node.quaternion.copy(trigger.rotation);
-      trigger.node.rotateX(-0.05 * trigger.press);
+      trigger.node.rotateX(-0.25 * trigger.press);
       trigger.glow = approach(trigger.glow, s.resist?.[k] ?? 0, 18, dt);
       illuminate(trigger.materials, "#8f7dff", trigger.glow * 0.6);
     });
