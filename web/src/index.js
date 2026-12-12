@@ -391,7 +391,7 @@ export class DualSense extends EventTarget {
         if (result.status !== "fulfilled") continue;
         const pad = result.value;
         // A fast device can disappear while a slower one is still opening.
-        if (watch.lost.has(pad.device) || !pad.device.opened) pad.close().catch(() => {});
+        if (watch.lost.has(pad.device) || !pad.device.opened) pad.#discard().catch(() => {});
         else {
           pad.#schedule(0);
           pads.push(pad);
@@ -420,20 +420,23 @@ export class DualSense extends EventTarget {
     if (!alreadyOpen) await device.open();
     let pad;
     try {
-      pad = new DualSense(engine, device);
+      pad = new DualSense(engine, device, !alreadyOpen);
       await pad.#init(lost);
       return pad;
     } catch (error) {
-      if (pad) await pad.close().catch(() => {});
+      if (pad) await pad.#discard().catch(() => {});
       else if (!alreadyOpen && device.opened) await device.close().catch(() => {});
       throw error;
     }
   }
 
-  constructor(engine, device) {
+  #ownsDevice;
+
+  constructor(engine, device, ownsDevice) {
     super();
     this.e = engine;
     this.device = device;
+    this.#ownsDevice = ownsDevice;
     const outIds = device.collections.flatMap((c) => c.outputReports.map((r) => r.reportId));
     this.transport = outIds.includes(0x32) ? "bluetooth" : "usb";
     this.session = engine.x.ds5_session_new(this.transport === "bluetooth" ? 1 : 0);
@@ -582,8 +585,18 @@ export class DualSense extends EventTarget {
     this.#changed();
   }
 
+  // Failed or interrupted discovery must not close a device opened by someone else.
+  #discard() {
+    return this.#dispose(this.#ownsDevice);
+  }
+
   /** Stops the pump and closes the device. */
   async close() {
+    await this.#dispose(true);
+  }
+
+  async #dispose(closeDevice) {
+    if (this.closed) return;
     this.closed = true;
     clearTimeout(this.timer);
     this.device.removeEventListener("inputreport", this.onInput);
@@ -597,7 +610,7 @@ export class DualSense extends EventTarget {
       [this.trigBuf, 32],
     ])
       x.ds5_dealloc(p, n);
-    if (this.device.opened) await this.device.close();
+    if (closeDevice && this.device.opened) await this.device.close();
   }
 }
 

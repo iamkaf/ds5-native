@@ -251,3 +251,15 @@ test("open rejects a device that closes during feature reads", async (t) => {
   );
   await assert.rejects(opening, /disconnected/);
 });
+
+test("failed initialization only closes a device this call opened", async () => {
+  for (const alreadyOpen of [false, true]) {
+    const device = hidDevice();
+    device.opened = alreadyOpen;
+    device.addEventListener = () => {
+      throw new Error("listener failed");
+    };
+    await assert.rejects(DualSense.open(engine, device), /listener failed/);
+    assert.equal(device.opened, alreadyOpen);
+  }
+});
