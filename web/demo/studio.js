@@ -484,13 +484,14 @@ function loop(now) {
     stage?.setState(idle);
     stage?.setOrientation(null);
   }
+  // Project against the pose and camera used to draw this frame.
+  stage?.frame(dt);
   callouts.set(calloutList());
   callouts.update(stage, i ?? idle, Boolean(stage?.twin) && screen !== "welcome", dt);
   if (t - clockAt > 1) {
     clockAt = t;
     renderStatus();
   }
-  stage?.frame(dt);
 }
 
 function battery(level, charging) {
