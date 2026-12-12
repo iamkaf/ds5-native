@@ -269,6 +269,7 @@ struct Grain {
 }
 
 const MAX_GRAINS: usize = 24;
+const _: () = assert!(MAX_GRAINS <= u32::BITS as usize);
 
 /// A stochastic cloud of short decaying pings. See [`grains`].
 #[derive(Clone, Debug)]
@@ -276,37 +277,49 @@ pub struct Grains {
     spec: GrainSpec,
     rng: Rng,
     t: f32,
-    pool: [Option<Grain>; MAX_GRAINS],
+    pool: [Grain; MAX_GRAINS],
+    // Bit i denotes a live slot. Reuse and sum lowest indices first, even
+    // when shorter grains leave gaps, to preserve floating-point order.
+    active: u32,
     /// Voice parameter that scales the grain rate.
     rate_param: Option<usize>,
 }
 
 /// A stochastic cloud of short decaying pings: gravel, rain, debris, crackle.
 pub fn grains(spec: GrainSpec) -> Grains {
-    Grains { spec, rng: Rng::from_entropy(), t: 0.0, pool: [None; MAX_GRAINS], rate_param: None }
+    Grains {
+        spec,
+        rng: Rng::from_entropy(),
+        t: 0.0,
+        pool: [Grain::default(); MAX_GRAINS],
+        active: 0,
+        rate_param: None,
+    }
 }
 
 impl Grains {
     fn finished(&self) -> bool {
-        self.t >= self.spec.duration && self.pool.iter().all(Option::is_none)
+        self.t >= self.spec.duration && self.active == 0
     }
 
     fn spawn(&mut self) {
-        let Some(slot) = self.pool.iter_mut().find(|g| g.is_none()) else {
+        let index = self.active.trailing_ones() as usize;
+        let Some(slot) = self.pool.get_mut(index) else {
             return;
         };
         let s = &self.spec;
         let decay = self.rng.range(s.decay.0, s.decay.1).max(1e-4);
         let level = s.level * self.rng.range(0.25, 1.0);
         let pan = self.rng.bipolar() * s.spread;
-        *slot = Some(Grain {
+        self.active |= 1 << index;
+        *slot = Grain {
             phase: self.rng.unit(),
             freq: self.rng.range(s.freq.0, s.freq.1),
             k: 6.9 / decay,
             t: 0.0,
             end: decay,
             amp: [level * (1.0 - pan).min(1.0), level * (1.0 + pan).min(1.0)],
-        });
+        };
     }
 }
 
@@ -324,16 +337,18 @@ impl Source for Grains {
                 self.spawn();
             }
             let mut acc = [0.0f32; 2];
-            for slot in self.pool.iter_mut() {
-                if let Some(g) = slot {
-                    let v = (g.phase * std::f32::consts::TAU).sin() * (-g.k * g.t).exp();
-                    acc[0] += v * g.amp[0];
-                    acc[1] += v * g.amp[1];
-                    g.phase = synth::wrap_phase(g.phase + g.freq * dt);
-                    g.t += dt;
-                    if g.t >= g.end {
-                        *slot = None;
-                    }
+            let mut live = self.active;
+            while live != 0 {
+                let index = live.trailing_zeros() as usize;
+                live &= live - 1;
+                let g = &mut self.pool[index];
+                let v = (g.phase * std::f32::consts::TAU).sin() * (-g.k * g.t).exp();
+                acc[0] += v * g.amp[0];
+                acc[1] += v * g.amp[1];
+                g.phase = synth::wrap_phase(g.phase + g.freq * dt);
+                g.t += dt;
+                if g.t >= g.end {
+                    self.active &= !(1 << index);
                 }
             }
             *f = acc;
@@ -913,6 +928,31 @@ mod tests {
         let out = render_offline(s, rate, seconds);
         let r = rms(&out);
         (out.len(), r[0].max(r[1]))
+    }
+
+    #[test]
+    fn full_grain_pool_reuses_the_lowest_free_slot() {
+        let mut source = grains(GrainSpec {
+            duration: 1.0,
+            rate: 0.0,
+            freq: (90.0, 100.0),
+            decay: (0.5, 0.6),
+            level: 0.25,
+            spread: 0.5,
+        });
+        for _ in 0..MAX_GRAINS {
+            source.spawn();
+        }
+        let mut rng = source.rng.clone();
+        source.spawn();
+        assert_eq!(source.rng.clone().next_u32(), rng.next_u32());
+        for i in [2, 7] {
+            source.pool[i].end = 0.0;
+        }
+        source.render(&mut [[0.0; 2]], &RenderContext::new(3000.0));
+        source.spawn();
+        assert!(source.pool[2].end > 0.0);
+        assert_eq!(source.pool[7].end, 0.0);
     }
 
     #[test]
