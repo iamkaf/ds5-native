@@ -15,7 +15,7 @@ button.onclick = async () => {
   const pad = await DualSense.request(engine); // device picker; needs a user gesture
   pad.setLightbar(255, 80, 0);
   pad.setTrigger("right", { mode: "weapon", start: 4, end: 6, strength: 6 });
-  pad.haptics.play("explosion", [1]);
+  pad.haptics.play("explosion", [1]).release();
 };
 ```
 

@@ -23,7 +23,7 @@ button.onclick = async () => {
   if (!pad) return;
   pad.setLightbar(255, 80, 0);
   pad.setTrigger("right", { mode: "weapon", start: 4, end: 6, strength: 6 });
-  pad.haptics.play("footstep", [Surface.drySoil, 0 /* left */, 0.8]);
+  pad.haptics.play("footstep", [Surface.drySoil, 0 /* left */, 0.8]).release();
 
   pad.addEventListener("input", () => {
     const { r2, buttons, gyro } = pad.input;
@@ -43,11 +43,15 @@ Bundlers: import the `.wasm` as an asset URL and pass it to `load`, for example
 const rain = pad.haptics.play("rain", [1]);
 rain.setParam(0, 0.4);          // intensity, live
 rain.stop(0.5);                 // fade out
+rain.release();
 
-pad.haptics.tone({ freq: 60, attack: 0.005, decay: 0.25, pan: -0.5 });
-pad.haptics.wav(await (await fetch("door.wav")).arrayBuffer());
+pad.haptics.tone({ freq: 60, attack: 0.005, decay: 0.25, pan: -0.5 }).release();
+pad.haptics.wav(await (await fetch("door.wav")).arrayBuffer()).release();
 pad.haptics.masterGain = 0.8;   // player setting
 ```
+
+Call `.release()` when you finish using a voice handle. Playback continues, so you can
+release a one-shot immediately. Stopping a voice still leaves its handle to release.
 
 Effects and their arguments are listed in the package's type definitions and in the
 [Haptics guide](haptics.md); the effect library is the same as in every other language.
@@ -73,6 +77,7 @@ Effects and their arguments are listed in the package's type definitions and in 
 ```js
 import { load, OfflineEngine } from "ds5-native";
 const off = new OfflineEngine(await load());
-off.haptics.play("explosion", [1]);
+off.haptics.play("explosion", [1]).release();
 const frames = off.render(6000, 3000); // 2 s at 3 kHz, interleaved left/right
+off.free();
 ```

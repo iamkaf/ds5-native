@@ -25,9 +25,23 @@ test("renders every library effect", () => {
   }
 });
 
+test("fire-and-forget footsteps reuse WebAssembly memory", async () => {
+  const isolated = await load(wasm);
+  const off = new OfflineEngine(isolated);
+  function step() {
+    off.haptics.play("footstep", [Surface.drySoil, 0, 0.8]).release();
+    off.render(320, 3000);
+  }
+  for (let i = 0; i < 100; i++) step();
+  const warm = isolated.memory.length;
+  for (let i = 0; i < 20000; i++) step();
+  assert.equal(isolated.memory.length, warm);
+  off.free();
+});
+
 test("a right footstep is felt on the right", () => {
   const off = new OfflineEngine(engine);
-  off.haptics.play("footstep", [4, 1, 1]);
+  off.haptics.play("footstep", [4, 1, 1]).release();
   const f = off.render(3000, 3000);
   let l = 0;
   let r = 0;
@@ -80,8 +94,8 @@ test("a kick ducks the bed and releases it", () => {
 
 test("tone, pcm and errors", () => {
   const off = new OfflineEngine(engine);
-  off.haptics.tone({ freq: 60, hold: 0.05, decay: 0, pan: 1 });
-  off.haptics.pcm(new Float32Array([0.5, 0.5, 0.5, 0.5]), 1000);
+  off.haptics.tone({ freq: 60, hold: 0.05, decay: 0, pan: 1 }).release();
+  off.haptics.pcm(new Float32Array([0.5, 0.5, 0.5, 0.5]), 1000).release();
   const f = off.render(300, 3000);
   assert.ok(f.some((s) => s > 0.4));
   assert.throws(() => off.haptics.play(99), /unknown effect/);
@@ -112,7 +126,7 @@ test("a virtual controller renders haptics it can show", async (t) => {
   t.after(() => pad.close());
   assert.deepEqual(pad.input.accel, [0, 1, 0]);
   assert.deepEqual(pad.input.accelRaw, [0, 8192, 0]);
-  pad.haptics.tone({ freq: 60, attack: 0, hold: 0.2, decay: 0 });
+  pad.haptics.tone({ freq: 60, attack: 0, hold: 0.2, decay: 0 }).release();
   await new Promise((r) => setTimeout(r, 60));
   const block = pad.lastBlock();
   assert.ok(block.some((s) => Math.abs(s) > 0.3));
