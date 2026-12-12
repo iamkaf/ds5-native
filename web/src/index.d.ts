@@ -86,7 +86,7 @@ export declare class Voice {
   setGain(gain: number): this;
   /** -1 left grip only, 0 both, 1 right grip only. */
   setPan(pan: number): this;
-  /** Higher integer priorities can duck lower ones. Defaults to 0. */
+  /** Higher priorities duck lower ones. Integer from -2147483648 to 2147483647, default 0. */
   setPriority(priority: number): this;
   /** Reduce lower-priority voices by amount (0 off, 1 mute). Ramp times in seconds. */
   setDucking(amount: number, attack: number, release: number): this;

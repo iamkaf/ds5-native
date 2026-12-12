@@ -145,6 +145,12 @@ export async function load(source = new URL("./ds5native.wasm", import.meta.url)
   return new Engine(await WebAssembly.instantiate(module, {}));
 }
 
+function checkPriority(priority) {
+  if (!Number.isInteger(priority) || priority < -2147483648 || priority > 2147483647) {
+    throw new RangeError("priority must be a signed 32-bit integer");
+  }
+}
+
 /** A playing sound or effect. */
 export class Voice {
   constructor(engine, ptr) {
@@ -160,8 +166,9 @@ export class Voice {
     this.e.x.ds5_voice_set_pan(this.ptr, pan);
     return this;
   }
-  /** Higher priorities can duck lower ones. Defaults to 0. */
+  /** Higher priorities duck lower ones. Integer from -2147483648 to 2147483647, default 0. */
   setPriority(priority) {
+    checkPriority(priority);
     this.e.x.ds5_voice_set_priority(this.ptr, priority);
     return this;
   }

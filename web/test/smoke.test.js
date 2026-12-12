@@ -55,6 +55,17 @@ test("only glass still rings after 120 ms among the new surfaces", () => {
   }
 });
 
+test("priorities must fit a signed 32-bit integer", () => {
+  const off = new OfflineEngine(engine);
+  const v = off.haptics.play("uiTick");
+  assert.equal(v.setPriority(-2147483648).setPriority(2147483647), v);
+  for (const value of [2147483648, -2147483649, 0.5, NaN, Infinity, "1"]) {
+    assert.throws(() => v.setPriority(value), RangeError);
+  }
+  v.release();
+  off.free();
+});
+
 test("a kick ducks the bed and releases it", () => {
   const off = new OfflineEngine(engine);
   off.haptics.pcm(new Float32Array([0.5, 0]), 3000, true).release();
