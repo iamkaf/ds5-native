@@ -1,9 +1,9 @@
 //! Voice management and mixing.
 //!
 //! Game threads talk to the mixer through [`Haptics`]: starting a voice pushes it onto a short
-//! queue, and every later change goes through atomics in the voice's [`Voice`] handle. The
-//! output thread owns the [`Mixer`]. It only ever *tries* to lock the queue, so a game thread
-//! can never stall it, and it hands finished sources back to game threads to free.
+//! queue. Scalar controls use atomics and ducking settings travel together in one snapshot.
+//! The output thread owns the [`Mixer`]. It only ever *tries* to take locks, so a game
+//! thread can never stall it. It hands finished sources back to game threads to free.
 
 use std::cmp::Reverse;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -34,14 +34,19 @@ impl AtomicF32 {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct Ducking {
+    amount: f32,
+    attack: f32,
+    release: f32,
+}
+
 #[derive(Debug)]
 struct VoiceState {
     gain: AtomicF32,
     pan: AtomicF32,
     priority: AtomicI32,
-    duck_amount: AtomicF32,
-    duck_attack: AtomicF32,
-    duck_release: AtomicF32,
+    ducking: Mutex<Ducking>,
     /// NaN until the game sets one; `set_param` never stores a NaN.
     params: [AtomicF32; 4],
     /// Fade-out time in seconds once stopped; NaN while playing.
@@ -78,9 +83,11 @@ impl Voice {
     /// Overlapping kicks use the largest reduction, without stacking.
     pub fn set_ducking(&self, amount: f32, attack: f32, release: f32) {
         if amount.is_finite() && attack.is_finite() && release.is_finite() {
-            self.state.duck_attack.set(attack.max(0.0));
-            self.state.duck_release.set(release.max(0.0));
-            self.state.duck_amount.set(amount.clamp(0.0, 1.0));
+            *lock(&self.state.ducking) = Ducking {
+                amount: amount.clamp(0.0, 1.0),
+                attack: attack.max(0.0),
+                release: release.max(0.0),
+            };
         }
     }
 
@@ -203,9 +210,7 @@ impl Haptics {
             gain: AtomicF32::new(1.0),
             pan: AtomicF32::new(0.0),
             priority: AtomicI32::new(0),
-            duck_amount: AtomicF32::zero(),
-            duck_attack: AtomicF32::zero(),
-            duck_release: AtomicF32::zero(),
+            ducking: Mutex::default(),
             params: std::array::from_fn(|_| AtomicF32::new(f32::NAN)),
             stop: AtomicF32::new(f32::NAN),
             finished: AtomicBool::new(false),
@@ -276,6 +281,7 @@ struct Active {
     // Seconds of activity left across brief gaps in the waveform.
     hold: f32,
     priority: i32,
+    settings: Ducking,
     duck: Reduction,
 }
 
@@ -322,9 +328,13 @@ impl Active {
         let target_gain = self.state.gain.get();
         let target_pan = self.state.pan.get();
         let dt = 1.0 / f64::from(rate);
-        let amount = f64::from(self.state.duck_amount.get());
-        let attack_step = amount * dt / f64::from(self.state.duck_attack.get()).max(dt);
-        let release = self.state.duck_release.get();
+        // If an update is in progress, keep the previous complete snapshot for this block.
+        if let Ok(settings) = self.state.ducking.try_lock() {
+            self.settings = *settings;
+        }
+        let amount = f64::from(self.settings.amount);
+        let attack_step = amount * dt / f64::from(self.settings.attack).max(dt);
+        let release = self.settings.release;
         let release_per_second =
             if release > 0.0 { amount / f64::from(release) } else { f64::INFINITY };
         let status = self.source.render(buf, &ctx);
@@ -460,6 +470,7 @@ impl Mixer {
                 fade: None,
                 hold: 0.0,
                 priority: 0,
+                settings: Ducking::default(),
                 duck: Reduction::default(),
             });
         }
@@ -558,6 +569,31 @@ mod tests {
         let mut out = vec![[0.0; 2]; frames];
         m.render(&mut out, 3000.0);
         out
+    }
+
+    #[test]
+    fn concurrent_ducking_updates_cannot_invent_an_instant_attack() {
+        let (h, mut m) = Haptics::new();
+        h.play(synth::constant(0.5).pan(-1.0));
+        let kick = h.play(synth::constant(0.25).pan(1.0));
+        kick.set_priority(1);
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    kick.set_ducking(1.0, 1.0, 0.0);
+                    kick.set_ducking(0.0, 0.0, 0.0);
+                }
+            });
+            let mut out = [[0.0; 2]];
+            // Less than a second in total, even if every frame sees the attack.
+            let valid = (0..20000).all(|_| {
+                m.render(&mut out, 48000.0);
+                out[0][0] > 0.28
+            });
+            done.store(true, Ordering::Relaxed);
+            assert!(valid, "{out:?}");
+        });
     }
 
     #[test]

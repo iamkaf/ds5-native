@@ -38,7 +38,7 @@
 //! Each connection runs an input thread and an output thread (plus an audio thread for USB
 //! haptics). The output thread paces Bluetooth haptics at one 32-frame block every 10⅔ ms and
 //! never waits on game threads: voices are queued through a lock the mixer only ever tries,
-//! and live parameters are atomics. Measured onset latency, from [`Haptics::play`] to motion
+//! and it reads live controls without waiting. Measured onset latency, from [`Haptics::play`] to motion
 //! at the accelerometer, is about 30 ms over Bluetooth with the default buffer depth.
 //!
 //! Hardware coverage is documented in the repository's compatibility matrix.
