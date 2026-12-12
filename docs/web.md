@@ -4,7 +4,7 @@
 npm install ds5-native
 ```
 
-The npm package is the ds5-native engine compiled to WebAssembly (about 150 KB, no imports)
+The npm package is the ds5-native engine compiled to WebAssembly (about 124 KB, no imports)
 plus a small WebHID driver. It needs a Chromium-based browser (Chrome, Edge, Opera) on a
 desktop: Firefox and Safari do not implement WebHID. Pages must be served over HTTPS or from
 `localhost`.

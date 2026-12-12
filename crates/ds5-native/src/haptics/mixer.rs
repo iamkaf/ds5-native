@@ -5,7 +5,6 @@
 //! The output thread owns the [`Mixer`]. It only ever *tries* to take locks, so a game
 //! thread can never stall it. It hands finished sources back to game threads to free.
 
-use std::cmp::Reverse;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -545,13 +544,12 @@ impl Mixer {
             self.epoch = epoch;
         }
         // Sort indices, not the voices: admission must still steal in start order.
-        // The index breaks ties, preserving the original summation order by default.
-        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+        #[derive(Clone, Copy)]
         enum Track {
             Voice(usize),
             Release(usize),
         }
-        let mut order = [(Reverse(0), Track::Voice(0)); 2 * MAX_VOICES];
+        let mut order = [(0, Track::Voice(0)); 2 * MAX_VOICES];
         let order = &mut order[..self.voices.len() + self.releases.len()];
         for (i, v) in self.voices.iter_mut().enumerate() {
             let mut stop = v.state.stop.get();
@@ -563,16 +561,26 @@ impl Mixer {
                     stop = 0.01;
                 }
             }
-            order[i] = (Reverse(v.priority), Track::Voice(i));
+            order[i] = (v.priority, Track::Voice(i));
             if !stop.is_nan() && v.fade.is_none() {
                 let frames = (stop * rate).max(1.0);
                 v.fade = Some((1.0, 1.0 / frames));
             }
         }
         for (i, &(priority, _)) in self.releases.iter().enumerate() {
-            order[self.voices.len() + i] = (Reverse(priority), Track::Release(i));
+            order[self.voices.len() + i] = (priority, Track::Release(i));
         }
-        order.sort_unstable();
+        // Stable insertion keeps peers in summation order. The list has at
+        // most 128 entries, usually all at the same priority. Move each
+        // out-of-order entry with one copy, no scratch space or allocation.
+        for i in 1..order.len() {
+            let entry = order[i];
+            if entry.0 > order[i - 1].0 {
+                let pos = order[..i].partition_point(|t| t.0 >= entry.0);
+                order.copy_within(pos..i, pos + 1);
+                order[pos] = entry;
+            }
+        }
         let master = self.shared.master.get();
         let mut finished = [false; MAX_VOICES];
         for block in out.chunks_mut(BLOCK) {

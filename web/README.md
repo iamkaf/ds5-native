@@ -2,7 +2,7 @@
 
 Sony DualSense HD haptics, adaptive triggers, lights and input in the browser. This is the
 [ds5-native](https://github.com/iamkaf/ds5-native) Rust engine compiled to WebAssembly (about
-150 KB, no imports) with a small WebHID driver.
+124 KB, no imports) with a small WebHID driver.
 
 - [Web guide](https://iamkaf.github.io/ds5-native/web.html)
 - [Live demo](https://iamkaf.github.io/ds5-native/demo/) (Chrome or Edge, DualSense connected)
