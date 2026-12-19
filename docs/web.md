@@ -54,8 +54,12 @@ addEventListener("pagehide", () => {
 
 The same works in an error handler, so a game that stops on an error doesn't leave the
 triggers stiff. `close()` also sends what is queued, and closes the device only after those
-reports are sent. Nothing runs if the browser kills the tab's process, so the controller
-keeps its last state until another program or a reconnect changes it.
+reports are sent.
+
+Measured in Chrome on Linux over Bluetooth: with `flush()`, the trigger let go when the page
+navigated away, reloaded or closed its tab. Without it, navigating away left the trigger stiff
+every time. Nothing runs if the browser's process is killed, and the controller then keeps its
+last trigger effect until something else changes it. USB is not measured yet.
 
 ## Haptics
 
