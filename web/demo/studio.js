@@ -725,6 +725,8 @@ async function main() {
       if (active) active.exit?.(ctx);
       resetOutputs();
       pad.setMuteLed("off");
+      // The pump's timer may never fire again once the page is going away.
+      pad.flush();
     }
   });
   await ready;

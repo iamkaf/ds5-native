@@ -567,7 +567,20 @@ export class DualSense extends ControllerSession {
     return decodeInput(this.e.view, this.inputBuf);
   }
 
-  #send() {
+  /**
+   * Sends every queued change now instead of on the next timer, for `pagehide` and error
+   * handlers. Resolves when the controller has the reports; failed sends count in
+   * `stats.errors`.
+   */
+  flush() {
+    if (this.closed) return Promise.resolve();
+    const sends = [];
+    this.#send(sends);
+    return Promise.all(sends).then(() => {});
+  }
+
+  // Collects the sends' promises only when asked, so the pump allocates nothing for them.
+  #send(sends) {
     const x = this.e.x;
     for (;;) {
       const n = x.ds5_session_poll(this.session, this.outBuf, MAX_REPORT);
@@ -575,7 +588,10 @@ export class DualSense extends ControllerSession {
       const report = this.e.memory.slice(this.outBuf, this.outBuf + n);
       if (report[0] === 0x32) this.stats.hapticBlocks++;
       else this.stats.outputReports++;
-      this.device.sendReport(report[0], report.subarray(1)).catch(() => this.stats.errors++);
+      const sent = this.device.sendReport(report[0], report.subarray(1)).catch(() => {
+        this.stats.errors++;
+      });
+      sends?.push(sent);
     }
   }
 
@@ -613,12 +629,15 @@ export class DualSense extends ControllerSession {
     return this.#dispose(this.#ownsDevice);
   }
 
-  /** Stops the pump. Keep a shared HID device open if another session still uses it. */
+  /**
+   * Sends what is still queued, then stops the pump and frees the session. Keep a shared HID
+   * device open if another session still uses it.
+   */
   async close({ keepDeviceOpen = false } = {}) {
-    await this.#dispose(!keepDeviceOpen);
+    await this.#dispose(!keepDeviceOpen, this.flush());
   }
 
-  async #dispose(closeDevice) {
+  async #dispose(closeDevice, sent) {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.timer);
@@ -635,6 +654,8 @@ export class DualSense extends ControllerSession {
         [this.trigBuf, 32],
       ])
         x.ds5_dealloc(p, n);
+      // The reports are copied out already; only the device has to wait for them.
+      await sent;
       if (closeDevice && this.device.opened) await this.device.close();
     }
   }
@@ -702,19 +723,28 @@ export class VirtualDualSense extends ControllerSession {
   }
 
   #pump() {
-    const x = this.e.x;
     const now = performance.now();
     if (!this.next || now - this.next > TICK_MS * 4) this.next = now;
     while (this.next <= now) {
-      x.ds5_session_tick(this.session);
-      for (;;) {
-        const n = x.ds5_session_poll(this.session, this.buf, MAX_REPORT);
-        if (n === 0) break;
-        if (this.e.memory[this.buf] === 0x32) this.stats.hapticBlocks++;
-        else this.stats.outputReports++;
-      }
+      this.e.x.ds5_session_tick(this.session);
+      this.#drain();
       this.next += TICK_MS;
     }
+  }
+
+  #drain() {
+    for (;;) {
+      const n = this.e.x.ds5_session_poll(this.session, this.buf, MAX_REPORT);
+      if (n === 0) return;
+      if (this.e.memory[this.buf] === 0x32) this.stats.hapticBlocks++;
+      else this.stats.outputReports++;
+    }
+  }
+
+  /** Takes every queued change now, as `DualSense.flush` sends them. */
+  flush() {
+    if (!this.closed) this.#drain();
+    return Promise.resolve();
   }
 
   /** Merges `partial` into the current input and dispatches an "input" event. */
@@ -729,6 +759,8 @@ export class VirtualDualSense extends ControllerSession {
   }
 
   async close() {
+    if (this.closed) return;
+    this.flush();
     this.closed = true;
     clearInterval(this.timer);
     const x = this.e.x;

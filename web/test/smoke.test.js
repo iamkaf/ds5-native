@@ -236,6 +236,94 @@ test("a WebHID controller sends every kind of output", async () => {
   }
 });
 
+test("flush sends queued changes without waiting for the pump", async () => {
+  const device = hidDevice();
+  device.collections = [{ outputReports: [{ reportId: 0x31 }, { reportId: 0x32 }] }];
+  const sent = [];
+  const pending = [];
+  device.sendReport = (id, data) => {
+    sent.push(Uint8Array.of(id, ...data));
+    const send = Promise.withResolvers();
+    pending.push(send);
+    return send.promise;
+  };
+  const pad = await DualSense.open(engine, device);
+  try {
+    // Let the first pump send its initial state, so only the next change is queued.
+    await new Promise((r) => setTimeout(r, 20));
+    for (const send of pending.splice(0)) send.resolve();
+    sent.length = 0;
+    pad.setTrigger("right", { mode: "weapon", start: 4, end: 6, strength: 6 });
+    let done = false;
+    const flushed = pad.flush().then(() => (done = true));
+    assert.ok(
+      sent.some((r) => r[0] === 0x31 && r[13] === 0x25),
+      "the trigger change went out before flush returned",
+    );
+    await Promise.resolve();
+    assert.equal(done, false, "flush waits for the controller to take the report");
+    for (const send of pending.splice(0)) send.reject(new Error("unplugged"));
+    await flushed;
+    assert.equal(pad.stats.errors, 1);
+  } finally {
+    await pad.close();
+  }
+});
+
+test("close sends what is queued before it frees the session and closes the device", async (t) => {
+  const device = hidDevice();
+  const e = Object.create(engine);
+  e.x = { ...engine.x };
+  const free = t.mock.method(e.x, "ds5_session_free");
+  const events = [];
+  const send = Promise.withResolvers();
+  device.sendReport = (id) => {
+    events.push(`send ${id.toString(16)} (session freed: ${free.mock.callCount() > 0})`);
+    return send.promise;
+  };
+  const close = device.close;
+  device.close = async function () {
+    events.push("device closed");
+    return close.call(this);
+  };
+  const pad = await DualSense.open(e, device);
+  await new Promise((r) => setTimeout(r, 20));
+  send.resolve();
+  events.length = 0;
+  const later = Promise.withResolvers();
+  device.sendReport = (id) => {
+    events.push(`send ${id.toString(16)} (session freed: ${free.mock.callCount() > 0})`);
+    return later.promise;
+  };
+  pad.setLightbar(0, 0, 0);
+  pad.setTrigger("left", { mode: "off" });
+  const closing = pad.close();
+  assert.deepEqual(events, ["send 2 (session freed: false)"]);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(device.opened, true, "the device stays open until the report is sent");
+  later.resolve();
+  await closing;
+  assert.deepEqual(events, ["send 2 (session freed: false)", "device closed"]);
+  assert.equal(free.mock.callCount(), 1);
+  await pad.flush();
+  assert.equal(events.length, 2, "a closed session sends nothing");
+});
+
+test("a virtual controller takes queued changes on flush and closes once", async (t) => {
+  const { VirtualDualSense } = await import("ds5-native");
+  const e = Object.create(engine);
+  e.x = { ...engine.x };
+  const free = t.mock.method(e.x, "ds5_session_free");
+  const pad = new VirtualDualSense(e);
+  pad.setLightbar(1, 2, 3);
+  await pad.flush();
+  assert.equal(pad.stats.outputReports, 1);
+  pad.setTrigger("left", { mode: "off" });
+  await pad.close();
+  await pad.close();
+  assert.equal(free.mock.callCount(), 1);
+});
+
 function hidDevice() {
   return Object.assign(new EventTarget(), {
     ...DualSense.filters[0],

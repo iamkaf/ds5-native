@@ -254,7 +254,15 @@ export declare class DualSense extends EventTarget {
   setTrigger(which: "left" | "right", effect: TriggerEffect): void;
   /** The haptics block last sent to the grips: 32 frames, interleaved left/right. */
   lastBlock(out?: Float32Array): Float32Array;
-  /** Frees this session. By default also closes the underlying HID device. */
+  /**
+   * Sends every queued change now instead of on the next timer, for `pagehide` and error
+   * handlers. Resolves when the controller has the reports; failed sends count in `stats.errors`.
+   */
+  flush(): Promise<void>;
+  /**
+   * Sends what is still queued, then frees this session. By default also closes the underlying
+   * HID device, after those reports are sent.
+   */
   close(options?: { keepDeviceOpen?: boolean }): Promise<void>;
 }
 
@@ -273,6 +281,8 @@ export declare class VirtualDualSense extends EventTarget {
   setMuteLed(mode: "off" | "on" | "pulse"): void;
   setRumble(low: number, high: number): void;
   setTrigger(which: "left" | "right", effect: TriggerEffect): void;
+  /** Takes every queued change now, as `DualSense.flush` sends them. */
+  flush(): Promise<void>;
   close(): Promise<void>;
 }
 

@@ -37,6 +37,26 @@ controllers the site was already given, without a prompt.
 Bundlers: import the `.wasm` as an asset URL and pass it to `load`, for example
 `load(new URL("ds5-native/ds5native.wasm", import.meta.url))`.
 
+## Leaving the page
+
+Setters queue a change, and a timer sends it within about 10 ms. A page that is closing may
+not get that far, so the controller can keep a stiff trigger or the game's light. Reset what
+you changed and call `flush()`, which sends it before it returns:
+
+```js
+addEventListener("pagehide", () => {
+  pad.setTrigger("left", { mode: "off" });
+  pad.setTrigger("right", { mode: "off" });
+  pad.setLightbar(0, 0, 0);
+  pad.flush();
+});
+```
+
+The same works in an error handler, so a game that stops on an error doesn't leave the
+triggers stiff. `close()` also sends what is queued, and closes the device only after those
+reports are sent. Nothing runs if the browser kills the tab's process, so the controller
+keeps its last state until another program or a reconnect changes it.
+
 ## Haptics
 
 ```js
