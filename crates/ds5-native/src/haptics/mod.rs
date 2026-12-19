@@ -163,11 +163,15 @@ pub fn render_offline<S: Source>(mut source: S, rate: u32, max_seconds: f32) -> 
     out
 }
 
-// Render matched pairs of effects with identical grains and brown noise in the
-// transport test. This override is local to that test's thread.
+thread_local! {
+    // The next seed's counter, while Rng::seed_entropy holds this thread to a sequence.
+    static ENTROPY_SEED: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+// Silence white noise, so the transport test can subtract it from an otherwise matched render.
 #[cfg(test)]
 thread_local! {
-    static NOISE_REFERENCE: std::cell::Cell<Option<(u32, bool)>> = const { std::cell::Cell::new(None) };
+    static MUTE_WHITE_NOISE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Small, fast pseudo-random generator (xorshift32) for noise and stochastic effects.
@@ -181,10 +185,20 @@ impl Rng {
     }
 
     /// Seeds from the clock and a counter, for effects that should differ each time.
+    ///
+    /// After [`seed_entropy`](Self::seed_entropy), seeds come from a repeatable sequence instead.
     pub fn from_entropy() -> Rng {
-        #[cfg(test)]
-        if let Some((seed, _)) = NOISE_REFERENCE.get() {
-            return Rng::new(seed);
+        if let Some(counter) = ENTROPY_SEED.get() {
+            // Hash a Weyl sequence (lowbias32): generators seeded from consecutive xorshift
+            // outputs would play the same stream one step apart.
+            let counter = counter.wrapping_add(0x9E37_79B9);
+            ENTROPY_SEED.set(Some(counter));
+            let mut x = counter;
+            x ^= x >> 16;
+            x = x.wrapping_mul(0x7FEB_352D);
+            x ^= x >> 15;
+            x = x.wrapping_mul(0x846C_A68B);
+            return Rng::new(x ^ (x >> 16));
         }
         use std::sync::atomic::{AtomicU32, Ordering};
         static COUNTER: AtomicU32 = AtomicU32::new(0x1234_5678);
@@ -197,6 +211,29 @@ impl Rng {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         let t = 0;
         Rng::new(t ^ COUNTER.fetch_add(0x6D2B_79F5, Ordering::Relaxed))
+    }
+
+    /// Makes [`from_entropy`](Self::from_entropy) repeatable on this thread, for tests that
+    /// compare renders against fixed numbers. `None` goes back to the clock.
+    ///
+    /// Effects such as [`effects::footstep`], [`effects::grains`], [`effects::engine`] and
+    /// [`synth::noise`] take their randomness when they are built, so seed the thread that
+    /// builds them. Each call starts the sequence again: the same effects built after the same
+    /// seed render the same frames. The generators within one sequence are independent.
+    ///
+    /// ```
+    /// use ds5_native::haptics::{effects, render_offline, Rng};
+    /// use ds5_native::haptics::effects::{Foot, Surface};
+    ///
+    /// let step = || render_offline(effects::footstep(Surface::Gravel, Foot::Left, 1.0), 3000, 1.0);
+    /// Rng::seed_entropy(Some(7));
+    /// let first = step();
+    /// Rng::seed_entropy(Some(7));
+    /// assert_eq!(step(), first);
+    /// Rng::seed_entropy(None);
+    /// ```
+    pub fn seed_entropy(seed: Option<u32>) {
+        ENTROPY_SEED.set(seed);
     }
 
     /// Next raw value.
@@ -254,5 +291,30 @@ mod tests {
         let mean: f32 = (0..10_000).map(|_| r.unit()).sum::<f32>() / 10_000.0;
         assert!((mean - 0.5).abs() < 0.02);
         assert!((0..1000).all(|_| (-1.0..1.0).contains(&r.bipolar())));
+    }
+
+    #[test]
+    fn seeded_entropy_repeats_a_footstep_and_keeps_its_generators_apart() {
+        use effects::{Foot, Surface};
+        let step =
+            || render_offline(effects::footstep(Surface::Gravel, Foot::Left, 1.0), 3000, 1.0);
+        Rng::seed_entropy(Some(7));
+        let first = step();
+        let second = step();
+        Rng::seed_entropy(Some(7));
+        assert_eq!(step(), first);
+        assert_ne!(second, first, "a sequence goes on between effects");
+        Rng::seed_entropy(Some(8));
+        assert_ne!(step(), first);
+
+        // Generators from one sequence must not replay each other's values a step later.
+        Rng::seed_entropy(Some(1));
+        let (mut a, mut b) = (Rng::from_entropy(), Rng::from_entropy());
+        let a: Vec<u32> = (0..64).map(|_| a.next_u32()).collect();
+        let b: Vec<u32> = (0..64).map(|_| b.next_u32()).collect();
+        assert!(a.iter().all(|x| !b.contains(x)));
+
+        Rng::seed_entropy(None);
+        assert_ne!(step(), step(), "unseeded footsteps vary again");
     }
 }

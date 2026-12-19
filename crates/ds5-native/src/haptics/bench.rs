@@ -3,7 +3,7 @@
 //! toolchain (libm results can differ).
 
 use super::effects::{self, Foot, Gun, Surface};
-use super::{Haptics, NOISE_REFERENCE, SourceExt, synth};
+use super::{Haptics, Rng, SourceExt, synth};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::time::Instant;
@@ -88,9 +88,9 @@ fn measure(name: &str, setup: fn(&Haptics), rate: usize, block: usize) {
     let mut times = [0.0; 15];
     for run in 0..=times.len() {
         let (h, mut mixer) = Haptics::new();
-        NOISE_REFERENCE.set(Some((0x1234_5678, false)));
+        Rng::seed_entropy(Some(0x1234_5678));
         setup(&h);
-        NOISE_REFERENCE.set(None);
+        Rng::seed_entropy(None);
 
         let before = ALLOCS.get();
         let start = Instant::now();

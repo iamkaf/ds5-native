@@ -174,7 +174,7 @@ impl Source for Noise {
     fn render(&mut self, out: &mut [Frame], ctx: &RenderContext) -> Status {
         if self.color == NoiseColor::White {
             #[cfg(test)]
-            if matches!(super::NOISE_REFERENCE.get(), Some((_, true))) {
+            if super::MUTE_WHITE_NOISE.get() {
                 out.fill([0.0; 2]);
                 return Status::Playing;
             }

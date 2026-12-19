@@ -1029,10 +1029,12 @@ mod tests {
                     .map(|_| {
                         let seed = seeds.next_u32();
                         let render = |muted| {
-                            crate::haptics::NOISE_REFERENCE.set(Some((seed, muted)));
+                            Rng::seed_entropy(Some(seed));
+                            crate::haptics::MUTE_WHITE_NOISE.set(muted);
                             let band = make().highpass(30.0).lowpass(300.0);
                             let out = render_offline(band, rate, seconds);
-                            crate::haptics::NOISE_REFERENCE.set(None);
+                            crate::haptics::MUTE_WHITE_NOISE.set(false);
+                            Rng::seed_entropy(None);
                             out
                         };
                         let mut frames = render(false);

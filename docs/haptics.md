@@ -196,6 +196,11 @@ To listen to the library, or to plot or edit it, render it to WAV files without 
 cargo run -p ds5-native --example bake -- haptics-wav
 ```
 
+Footsteps, grains, the engine and noise draw fresh randomness each time they are built. For
+tests that compare renders against fixed numbers, seed the thread that builds them:
+`Rng::seed_entropy(Some(seed))` makes every following build repeatable until
+`Rng::seed_entropy(None)`.
+
 ## Synchronizing with gameplay
 
 - Start the voice in the same frame as the visual event. Measured onset, the time until the
