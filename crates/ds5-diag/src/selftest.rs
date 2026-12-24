@@ -174,8 +174,7 @@ pub fn run(pad: &Controller) -> Vec<Check> {
     ));
     match onset_ms(pad, rest) {
         Some(ms) => {
-            // Measured: about 30 ms over Bluetooth, about 90-100 ms over USB audio, where the
-            // controller itself buffers the stream.
+            // Measured: about 30 ms over Bluetooth, about 90-100 ms over USB audio.
             let limit = if path == HapticsPath::UsbAudio { 150.0 } else { 60.0 };
             checks.push(check(
                 "haptics latency",

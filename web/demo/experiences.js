@@ -1297,7 +1297,7 @@ const tones = {
   id: "tones",
   kicker: "Haptic design",
   title: "Tone lab",
-  text: "The grips are tiny speakers you feel. Sweep the right stick from 20 to 400 Hz and squeeze R2 to play; the trigger hums along. Around 60 Hz is where they sing.",
+  text: "The grips are tiny speakers you feel. Sweep the right stick from 20 to 400 Hz and squeeze R2 to play; the trigger hums along. 60 Hz hits much harder than 150.",
   tint: "#16246a",
   light: [90, 150, 255],
   atmosphere: { mode: "calm", grid: 0.22 },
@@ -1367,7 +1367,7 @@ const tones = {
     }
     g.stroke();
     g.shadowBlur = 0;
-    // Frequency scale, logarithmic, with the sweet spot marked.
+    // Frequency scale, logarithmic, with 45-85 Hz marked.
     const sy = h * 0.82;
     const fx = (f) => (Math.log(f / 20) / Math.log(400 / 20)) * w;
     g.fillStyle = "rgba(111,157,255,0.18)";

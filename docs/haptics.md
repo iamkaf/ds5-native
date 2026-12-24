@@ -32,7 +32,8 @@ voice.set_gain / set_pan /        master gain, soft limiter
 
 ## What feels good
 
-The actuators resonate around 60 Hz and respond usefully from about 30 Hz to 300 Hz.
+The actuators vibrate the controller much more strongly at 60 Hz than at 150 Hz. Those are the
+only two frequencies measured, so where the response peaks and how far it extends are not known.
 Measured with the controller's own accelerometer (firmware 06.30, resting on a table):
 
 | Signal | Bluetooth | USB |
@@ -54,7 +55,7 @@ Rules of thumb:
 - **Contrast beats level.** A quiet bed with sharp transients reads better than everything
   at full scale. The mixer's soft limiter keeps sums safe, but it flattens dynamics.
 - Over Bluetooth samples are 8-bit at 3 kHz: content above 1.5 kHz is lost and very quiet
-  detail is quantized. Neither matters much for the actuators' range.
+  detail is quantized.
 
 ## Building blocks
 
@@ -204,9 +205,8 @@ tests that compare renders against fixed numbers, seed the thread that builds th
 ## Synchronizing with gameplay
 
 - Start the voice in the same frame as the visual event. Measured onset, the time until the
-  actuators move, is about 30 ms over Bluetooth and about 95 ms over USB (the controller
-  buffers its USB audio). Over USB, start strong events a few frames early where the game
-  knows them in advance.
+  actuators move, is about 30 ms over Bluetooth (40 ms from a browser) and about 95 ms over
+  USB. Over USB, start strong events a few frames early where the game knows them in advance.
 - For trigger-driven events such as a gun's break point, read `InputState::r2` every frame
   and fire the haptic as the value crosses the effect's break zone. `game_loop` shows this.
 - Continuous effects tied to simulation (engines, rain) should be started once and steered

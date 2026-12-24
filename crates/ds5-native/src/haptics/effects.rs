@@ -5,8 +5,8 @@
 //! (rain, engine, wind, heartbeat, automatic fire) play until stopped and read live
 //! parameters from their voice; each documents which.
 //!
-//! Effects aim at the actuators' sweet spot: transients for contact, 30-80 Hz for weight,
-//! 150-300 Hz for texture.
+//! Effects are built from transients for contact, 30-80 Hz for weight and 150-300 Hz for
+//! texture.
 
 use super::combinators::{Enveloped, Filter, Gain};
 use super::synth::{self, NoiseColor};

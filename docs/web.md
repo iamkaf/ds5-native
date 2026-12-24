@@ -85,7 +85,7 @@ Effects and their arguments are listed in the package's type definitions and in 
 ## Transports
 
 - **Bluetooth**: waveform HD haptics, streamed by the page about every 10.7 ms. Measured onset
-  is about 30 ms in a foreground tab. Browsers slow timers in background tabs, which makes
+  is about 40 ms in a foreground tab. Browsers slow timers in background tabs, which makes
   haptics stutter there.
 - **USB**: lights, triggers, rumble and input work. The browser cannot reach the controller's
   USB audio channels, so haptics play through rumble emulation.

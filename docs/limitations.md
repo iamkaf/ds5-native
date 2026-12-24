@@ -9,10 +9,11 @@ DualSense (CFI-ZCT1) with firmware 06.30.
 on both Windows (WASAPI shared mode) and Linux (ALSA, opened directly with a 20 ms buffer).
 Bluetooth measures 30 ms.
 
-**Cause.** The delay is the same with and without the Windows audio engine, and shrinking
-our buffers changed little, so most of it is buffering inside the controller's USB audio
-path. WASAPI exclusive mode at the device's minimum period started output sooner (about
-60 ms) but produced chopped, stretched output on firmware 06.30, so it is not used.
+**Cause.** Not known. Our own buffer accounts for up to 20 ms on Linux and 10 ms on Windows.
+Linux (without a sound server) and Windows (through its audio engine) measure about the same,
+which suggests that part of the delay is inside the controller, but that has not been shown.
+WASAPI exclusive mode at the device's minimum period produced chopped, stretched output on
+firmware 06.30, so it is not used.
 
 **Workarounds and possible fixes.** Start strong, predictable events a few frames early
 when the game knows them in advance (a reload, a scripted explosion). Over USB, investigate

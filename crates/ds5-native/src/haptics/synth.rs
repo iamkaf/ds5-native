@@ -1,7 +1,8 @@
 //! Signal primitives. All of them play forever until limited with
 //! [`SourceExt::duration`](super::SourceExt::duration) or an envelope.
 //!
-//! The grip actuators respond best between roughly 30 Hz and 300 Hz, peaking near 60 Hz.
+//! The grip actuators vibrate much more strongly at 60 Hz than at 150 Hz, the two frequencies
+//! measured.
 //! Higher frequencies feel like texture; lower ones are mostly felt as pressure.
 
 use std::f32::consts::TAU;

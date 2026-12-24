@@ -70,7 +70,7 @@ web demo's measurement in Chrome on Linux, controller on Bluetooth:
 | Onset latency, median of 5 | 40 ms (39-41) |
 | Haptic blocks / late ticks / send errors | 441 / 0 / 0 |
 
-The extra 10 ms over native comes from the browser's timer and IPC. Over USB the browser
+That is about 10 ms more than native, probably the browser's timer and IPC. Over USB the browser
 cannot open the controller's audio channels, so haptics use rumble emulation there; Windows
 and macOS browsers are untested.
 

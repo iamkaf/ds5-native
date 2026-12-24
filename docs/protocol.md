@@ -58,7 +58,7 @@ are within the payload.
 | 21-26 | accelerometer X, Y, Z (i16) |
 | 27-30 | sensor clock, 3 ticks per microsecond, wraps |
 | 32-35, 36-39 | touch points: bit 7 of byte 0 = not touching, bits 0-6 = id; X 12 bits, Y 12 bits (1920 × 1080) |
-| 41, 42 | right, left trigger status (sourced; low nibble = effect state) |
+| 41, 42 | right, left trigger status (sourced; high nibble = effect state, low nibble = stop position) |
 | 52 | low nibble battery level (tenths), high nibble state (0 discharging, 1 charging, 2 full, A/B/F error) |
 | 53 | bit 0 headphones, bit 1 headset mic, bit 2 mic muted |
 
@@ -71,8 +71,8 @@ bit 1 of byte 1 marks those reports, which hold one mono 48 kHz Opus frame from 
 Following Linux `hid-playstation` (sourced): for gyro axis *i*, degrees per second =
 raw × (speed₊ + speed₋) / (|plus − bias| + |minus − bias|). For accelerometer axis *i*,
 g = 2 × (raw − (plus − range/2)) / range with range = plus − minus. Axes whose calibration is
-zero fall back to nominal 1024 units per °/s and 8192 units per g. Measured at rest: |a| = 1.000
-to 1.005 g.
+zero fall back to nominal scales: 2048 / 32767 °/s per unit (about 16 units per °/s) and 8192
+units per g. Measured at rest: |a| = 1.000 to 1.012 g.
 
 ## Main output (47-byte common block)
 
@@ -143,7 +143,7 @@ One report per 32/3000 s (10⅔ ms). Layout first published by SAxense. Measured
 | `0xFF` | ~200 ms | |
 
 The report must be the full 142 bytes. A 141-byte write (CRC at the wrong place) produced
-only 10 % of the vibration.
+only 6.5 % of the vibration (119 mg instead of 1836 mg).
 
 ## Bluetooth speaker (`0x35`)
 
@@ -171,8 +171,8 @@ Four channels at 48 kHz: 1-2 speaker and headphone jack, 3-4 left and right actu
 Linux ds5-native opens the card directly (`hw:N,0`, 4 channels S16, 20 ms buffer), matched to
 the HID device through its USB parent in sysfs. On Windows the endpoint "Speakers (DualSense
 Wireless Controller)" mixes at 4 channels by default, and ds5-native opens it in shared mode
-with a 10 ms buffer. Both measured 92-96 ms onset, so the controller itself buffers its USB
-audio. WASAPI exclusive mode at the device's minimum period produced chopped, stretched output
+with a 10 ms buffer. Both measured a median onset of 92-96 ms; where that time goes is not
+known. WASAPI exclusive mode at the device's minimum period produced chopped, stretched output
 on firmware 06.30, so it is not used.
 
 `protocol::usb_audio` names the layout, and its `Upsampler` plays 3 kHz haptics, as Bluetooth's

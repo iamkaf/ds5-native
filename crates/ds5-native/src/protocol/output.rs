@@ -1,7 +1,8 @@
 //! Output report encoding: rumble, lightbar, LEDs, adaptive triggers and audio routing.
 //!
-//! USB uses report `0x02` (63 bytes). Bluetooth uses report `0x31` (78 bytes) with a sequence
-//! byte, a `0x10` tag and a CRC. Both carry the same 47-byte common block.
+//! USB uses report `0x02` (48 bytes, or 64 for a DualSense Edge). Bluetooth uses report `0x31`
+//! (78 bytes) with a sequence byte, a `0x10` tag and a CRC. Both carry the same 47-byte common
+//! block.
 //!
 //! Every field group has a "valid" flag. The controller only applies groups whose flag is set,
 //! so [`OutputState::encode_common`] sets flags only for the groups that changed since the
