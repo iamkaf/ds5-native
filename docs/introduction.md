@@ -37,6 +37,8 @@ What is verified on which hardware is in the [compatibility matrix](compatibilit
 
 ## Links
 
+- [How the PS5 controller plays a vibration](paper/): a paper on the haptics, with the
+  measurements and every byte layout
 - [Source on GitHub](https://github.com/iamkaf/ds5-native)
 - [Rust API reference](api/ds5_native/index.html) (also on [docs.rs](https://docs.rs/ds5-native))
 - [Contributing](https://github.com/iamkaf/ds5-native/blob/main/CONTRIBUTING.md) and

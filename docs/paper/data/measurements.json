@@ -1,0 +1,51 @@
+{
+  "note_after_rumble": "The self-test readings of 38 mg (Linux) and 23 mg (Windows) were taken with two bugs present: zeros sent with the rumble flags, and a lingering stop_all that ended the next voice. after_rumble_mg below did not use stop_all, so it shows only the first.",
+  "about": "Readings copied from the ds5-native development log of 30 Nov 2026, and the browser reading of the same day. Controllers rested on a table and measured themselves. Device addresses and file paths left out. All controllers: DualSense CFI-ZCT1, update version 06.30. unit A = hardware word 0x617, unit B = 0x514.",
+  "depth_onset_ms": {
+    "how": "Unit A, Bluetooth, Linux, raw hidraw script. 60 Hz sine at 120/127 starting 30 reports into a silent stream. Onset = first reading more than max(400 raw, 3 sd) from the resting mean, counted from the moment before the first non-silent report was written. 400 raw = 48.8 mg. Three runs per value. null = nothing detected.",
+    "0x04": [null, null, null],
+    "0x08": [21.7, 19.0, 19.9],
+    "0x10": [29.4, 28.4, 27.7],
+    "0x20": [2.0, 39.9, 1.4],
+    "0x40": [49.6, 76.7, 72.0],
+    "0xFF": [199.2, 200.4, 199.3]
+  },
+  "depth_steady": {
+    "how": "Same setup, 5 s of 60 Hz at 100/127. Median vibration over 50 ms windows in raw accelerometer units (8192 = 1 g), and windows under half the median.",
+    "0x08": {"median_raw": 8494, "weak": 2, "windows": 91},
+    "0x0C": {"median_raw": 31, "weak": 1, "windows": 91},
+    "0x10": {"median_raw": 13663, "weak": 0, "windows": 91},
+    "0x20": {"median_raw": 13635, "weak": 0, "windows": 91}
+  },
+  "first_probe_mg": {
+    "how": "Unit A, Bluetooth, amplitude 0.9, depth 0xFF, 1 s windows after 0.3 s.",
+    "rest": 4.2, "sine_60": 1835.8, "sine_150": 678.1, "sine_60_as_141_byte_report": 118.6
+  },
+  "onset_runs_ms": {
+    "how": "ds5-diag latency, 10 runs each (browser: 5 runs). From play() to the first reading above max(8 x rest, 60 mg).",
+    "bluetooth_linux_unit_A": {"min": 29, "median": 30, "max": 35, "runs": 10},
+    "usb_linux_unit_A": {"min": 92, "median": 96, "max": 96, "runs": 10},
+    "usb_windows_unit_B": {"min": 88, "median": 92, "max": 96, "runs": 10},
+    "bluetooth_chrome_linux_unit_A": {"values": [39, 39, 40, 40, 41]},
+    "discarded_usb_linux_unit_A_first_run": {"min": 4, "median": 92, "max": 92, "runs": 10},
+    "discarded_usb_windows_exclusive_unit_B": {"min": 4, "median": 4, "max": 44, "runs": 10}
+  },
+  "selftest_mg": {
+    "how": "ds5-diag selftest. 60 Hz at gain 0.8, 150 Hz at gain 1.0, rumble 255/255. RMS around the mean.",
+    "bluetooth_linux_unit_A": {"rate": 776, "rest": 2.4, "hd60": 1173, "left": 657, "right": 914, "hd150": 355, "rumble": 474},
+    "usb_linux_unit_A": {"rate": 251, "rest": 1.6, "hd60": 1082, "left": 490, "right": 966, "hd150": 199, "rumble": 427, "hd60_after_rumble": 1119},
+    "usb_windows_unit_B": {"rate": 251, "rest": 2.2, "hd60": 1243, "left": 565, "right": 1053, "hd150": 261, "rumble": 500, "hd60_after_rumble": 1248},
+    "usb_windows_exclusive_unit_B": {"rest": 2.4, "hd60": 576, "left": 259, "right": 454, "hd150": 176, "rumble": 268, "hd60_after_rumble": 545}
+  },
+  "after_rumble_mg": {
+    "how": "Unit A, Bluetooth. 500 ms of full rumble, then rumble 0/0 and a 60 Hz sine at gain 0.8 started at once. Vibration in 250 ms windows. zeros_with_flags: zero motor speeds were sent once with the rumble flags set. flags_cleared: the next report simply left the flags out.",
+    "window_start_ms": [0, 250, 500, 750, 1000, 1250, 1500, 1750],
+    "zeros_with_flags": {"before": 1139, "rumble": 376, "after": [459, 204, 16, 3, 2, 2, 3, 3]},
+    "flags_cleared": {"before": 1082, "rumble": 378, "after": [1003, 1172, 1193, 1175, 1160, 1167, 1159, 1006]}
+  },
+  "exclusive_mode_timeline": {
+    "how": "Unit B, Windows, USB. A 300 ms burst of 60 Hz; one character per 20 ms after play(). '.' up to 20 mg between neighbouring readings, '-' up to 200, '#' above.",
+    "exclusive": ["..-####..#######--######---######---######-.-##-............", "....#####--.######--.######-..######---#####-..............."],
+    "shared": ["....##################-.....................................", "....##################-....................................."]
+  }
+}

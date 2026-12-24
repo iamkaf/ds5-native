@@ -64,7 +64,7 @@ jobs:
       - name: Sitemap
         run: |
           # Every book page except the print view, the 404 page and introduction.html (index.html is
-          # the same page), plus the studio and the API reference.
+          # the same page), plus the paper, the studio and the API reference.
           base="https://iamkaf.github.io/ds5-native/"
           {
             echo '<?xml version="1.0" encoding="UTF-8"?>'
@@ -73,6 +73,7 @@ jobs:
             for f in $(cd target/site && ls *.html | grep -v -x -E '(index|introduction|print|404|toc)\.html' | sort); do
               echo "  <url><loc>${base}${f}</loc></url>"
             done
+            echo "  <url><loc>${base}paper/</loc></url>"
             echo "  <url><loc>${base}demo/</loc></url>"
             echo "  <url><loc>${base}api/ds5_native/</loc></url>"
             echo '</urlset>'

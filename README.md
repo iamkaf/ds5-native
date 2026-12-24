@@ -217,6 +217,7 @@ collects everything below plus the C, C# and web guides.
 - [Compatibility matrix](https://github.com/iamkaf/ds5-native/blob/main/docs/compatibility.md)
 - [Haptics guide](https://github.com/iamkaf/ds5-native/blob/main/docs/haptics.md)
 - [Recipes](https://github.com/iamkaf/ds5-native/blob/main/docs/recipes.md)
+- [How the PS5 controller plays a vibration](https://iamkaf.github.io/ds5-native/paper/), a paper with the measurements
 - [Protocol notes](https://github.com/iamkaf/ds5-native/blob/main/docs/protocol.md)
 - [Known limitations](https://github.com/iamkaf/ds5-native/blob/main/docs/limitations.md)
 
