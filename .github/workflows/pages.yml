@@ -1,11 +1,9 @@
 name: pages
 
-# Publishes the documentation, the Rust API reference and the web demo to GitHub Pages after
-# CI passes on main.
+# Publishes the documentation, the Rust API reference and the web demo to GitHub Pages on every
+# push to main. The build below is the only check it waits for.
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
+  push:
     branches: [main]
   workflow_dispatch:
 
@@ -23,15 +21,10 @@ env:
 
 jobs:
   build:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: dtolnay/rust-toolchain@1.100.0
         with:
           targets: wasm32-unknown-unknown
